@@ -561,6 +561,13 @@ static const struct { OpCode code; const char* name; } g_opcode_names[] = {
     { OP_SELF_STRATEGY_PIVOT, "SELF_STRATEGY_PIVOT" },
     { OP_SELF_PROGRESS_ASSESS, "SELF_PROGRESS_ASSESS" },
     { OP_SELF_CONTEXT_SUMMARIZE, "SELF_CONTEXT_SUMMARIZE" },
+    { OP_MESH_QUERY, "MESH_QUERY" },
+    { OP_MESH_INSERT, "MESH_INSERT" },
+    { OP_MESH_UPDATE, "MESH_UPDATE" },
+    { OP_MESH_STORE, "MESH_STORE" },
+    { OP_MESH_LOAD, "MESH_LOAD" },
+    { OP_EMBED_LOCAL, "EMBED_LOCAL" },
+    { OP_EXECUTE_PATTERN, "EXECUTE_PATTERN" },
     { OP_MAX, NULL }
 };
 
@@ -2611,6 +2618,13 @@ void ops_register_builtins(void) {
                 exec_mesh_load, OP_MESH_LOAD, NULL,
                 OP_FLAG_SAFE | OP_FLAG_READONLY, 0,
                 3.0f, 30.0f, 0.0f,
+                3, true, true);
+
+    /* Local deterministic embedder (in-memory, no HTTP service) */
+    register_op(OP_EMBED_LOCAL, "EMBED_LOCAL", "Deterministic int8[384] embedder in memory",
+                exec_embed_local, OP_EMBED_LOCAL, NULL,
+                OP_FLAG_SAFE | OP_FLAG_READONLY, 0,
+                1.0f, 50.0f, 0.0f,
                 3, true, true);
 
     /* Pattern Execution */

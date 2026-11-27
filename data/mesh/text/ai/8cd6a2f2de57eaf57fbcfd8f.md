@@ -1,0 +1,56 @@
+# Slot: 8cd6a2f2de57eaf57fbcfd8f
+## Domain
+ai
+
+## Invariant
+C-Core Opcode Specification
+
+## Context
+#define ERR_PERMISSION_DENY -7
+#define ERR_CONFLICT        -8
+#define ERR_TIMEOUT         -9
+#define ERR_NETWORK         -10
+#define ERR_DISK_FULL       -11
+#define ERR_OOM             -12
+#define ERR_ROLLBACK_FAIL   -13
+#define ERR_ATOMIC_BREAK    -14
+#define ERR_CIRCUIT_BREAK   -15
+```
+
+---
+
+## String Names
+
+Every opcode maps to a canonical string name used in logging, mesh slots, and JSON serialization.
+
+```
+OP_NOP              -> "NOP"
+OP_MMAP_ALLOC       -> "MMAP_ALLOC"
+OP_MMAP_FREE        -> "MMAP_FREE"
+OP_MMAP_READ        -> "MMAP_READ"
+OP_MMAP_WRITE       -> "MMAP_WRITE"
+OP_MMAP_SYNC        -> "MMAP_SYNC"
+OP_IO_READ          -> "IO_READ"
+OP_IO_WRITE         -> "IO_WRITE"
+OP_IO_OPEN          -> "IO_OPEN"
+OP_IO_CLOSE         -> "IO_CLOSE"
+OP_IO_SEEK          -> "IO_SEEK"
+OP_GIT_INIT         -> "GIT_INIT"
+OP_GIT_CLONE        -> "GIT_CLONE"
+OP_GIT_FETCH        -> "GIT_FETCH"
+OP_GIT_STATUS       -> "GIT_STATUS"
+OP_GIT_DIFF         -> "GIT_DIFF"
+OP_GIT_ADD          -> "GIT_ADD"
+OP_GIT_COMMIT       -> "GIT_COMMIT"
+OP_GIT_PUSH         -> "GIT_PUSH"
+OP_GIT_CHECKOUT     -> "GIT_CHECKOUT"
+OP_GIT_BRANCH       -> "GIT_BRANCH"
+OP_GIT_MERGE        -> "GIT_MERGE"
+
+## Embedding
+APgC/gAAAP8B/wEACAACAAD/APwAAAAAAgAA/wD9AP8C9gL/Av0AAAAAAf4AAAD/Af8A/wAAAAACAAD/Af0AAAD+AP4C/wAAAQAB/wAAAAAC/wAAAAAKAAIAAAAAAAAAAgAAAAH+AP8CAAIAAP8CAAAAAf8A/gAAAP8A/gH+APgBAAAAAQAAAAD9AQAA/wgAAAAAAAEAAAABAAkAAAAK/wD/AAAA+AH+AP8CAAj/AAAAAAEAAf8AAAAAAAAB+AX/AAAAAAAAAf0AAAD9AAABAAj/CgAAAAD8AQAAAAD/Af4AAAAAAQAAAAEAAP8C9wH+Af4IAAAAAv4AAAD/Af4K/wAAAQAB/gAAAfcB/wD/AP8BAAEAAP4B/gAAAP8AAAEAAQAJAAMAAP8AAAAAAwAAAAAAAAADAAH/AQAC/woAAQAAAAD9A/4BAAAAAP8B/wD/Af8AAAAAAAAD/wP/AAAAAAD+AP4YAAD/AP8A/wAAAgAAAAAAAP8AAAMAAQAA/gAA
+
+## Metadata
+- source: /tmp/opencode/domain_ai_full/specs-v2/c-core/OPCODE_SPEC.md
+- weight: 1.00
+

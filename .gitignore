@@ -44,3 +44,11 @@ data/mesh/graphs/
 /mimic
 bin/mimic.js
 .agents/
+
+# Build artifacts (C core)
+core/*.o
+core/*.a
+core/test_runner
+
+# Workspace db
+.mimic/

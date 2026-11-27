@@ -93,6 +93,11 @@ func (mr *MeshRegistry) Query(queryText string, topK int, embedFn EmbedFunc, flo
 			// ADR-005: text-native fallback
 			for _, ts := range mr.textSlots {
 				sim := CosineSimilarityInt8(queryEmbed, ts.Embed)
+				// proven-experience weight: .git history and # comments (1.5)
+				w := ts.Weight
+				if w <= 0 {
+					w = 1.0
+				}
 				allResults = append(allResults, LookupResult{
 					Slot: PatternSlot{
 						ID:        ts.ID,
@@ -100,8 +105,9 @@ func (mr *MeshRegistry) Query(queryText string, topK int, embedFn EmbedFunc, flo
 						DomainID:  ts.Domain,
 						Task:      ts.Context,
 					},
-					Similarity: sim,
+					Similarity: sim * w,
 					MapName:    ts.Domain,
+					Weight:     w,
 				})
 			}
 		} else if len(mr.Maps) > 0 {

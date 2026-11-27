@@ -662,6 +662,21 @@ var DefaultSchemas = []ToolSchema{
 			"required": []string{"slot_id"},
 		},
 	},
+	{
+		Name:        "EMBED_LOCAL",
+		Group:       "mesh",
+		Description: "Compute a deterministic int8[384] embedding of text in-memory via C-core (no network, no external service). The same algorithm is used for domain slots and query vectors.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"text": map[string]interface{}{
+					"type":        "string",
+					"description": "Text to embed",
+				},
+			},
+			"required": []string{"text"},
+		},
+	},
 
 	// ── Auto-Apply Pattern ─────────────────────────────────────────────
 	{

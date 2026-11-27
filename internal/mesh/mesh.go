@@ -253,6 +253,7 @@ type LookupResult struct {
 	Slot       PatternSlot
 	Similarity float64
 	MapName    string
+	Weight     float64 // proven-experience weight (.git / # comments = 1.5)
 }
 
 // CosineSimilarityInt8 computes exact cosine similarity between two int8 vectors.
@@ -399,4 +400,12 @@ func (mr *MeshRegistry) ListGraphs() []*SemanticMap {
 	mr.mu.RLock()
 	defer mr.mu.RUnlock()
 	return mr.Maps
+}
+
+// TextSlotCount returns the number of loaded text-native slots (ADR-005).
+// These live outside Maps and are the mesh's primary in-memory surface.
+func (mr *MeshRegistry) TextSlotCount() int {
+	mr.mu.RLock()
+	defer mr.mu.RUnlock()
+	return len(mr.textSlots)
 }

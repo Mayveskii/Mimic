@@ -178,6 +178,7 @@ typedef enum {
     OP_MESH_UPDATE  = 0xC2,
     OP_MESH_STORE   = 0xC3,  /* Store blob in git object DB, return SHA */
     OP_MESH_LOAD    = 0xC4,  /* Load blob from git object DB by SHA */
+    OP_EMBED_LOCAL  = 0xC5,  /* Deterministic in-memory int8[384] embedder */
 
     /* Pattern Execution (0xD0-0xDF) */
     OP_EXECUTE_PATTERN = 0xD0,
@@ -343,5 +344,8 @@ int exec_mesh_query(OpPacketEx* packet);
 
 /* Pattern execution forward declaration */
 int exec_execute_pattern(OpPacketEx* packet);
+
+/* Local deterministic embedder */
+int exec_embed_local(OpPacketEx* packet);
 
 #endif /* MIMIC_OPS_H */

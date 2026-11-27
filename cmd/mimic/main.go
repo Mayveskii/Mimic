@@ -222,10 +222,6 @@ func main() {
 		if meshDir == "" {
 			meshDir = filepath.Join(workingDir, "data", "mesh", "graphs")
 		}
-		embedEndpoint := os.Getenv("MIMIC_EMBED_ENDPOINT")
-		if embedEndpoint == "" {
-			embedEndpoint = "http://localhost:1137"
-		}
 
 		// Detect TCP mode from env or flag
 		tcpAddr := os.Getenv("MIMIC_TCP_ADDR")
@@ -236,13 +232,13 @@ func main() {
 			}
 		}
 
-		fmt.Fprintf(os.Stderr, "mimic: workingDir=%s meshDir=%s embed=%s\n", workingDir, meshDir, embedEndpoint)
+		fmt.Fprintf(os.Stderr, "mimic: workingDir=%s meshDir=%s embed=in-memory-C-core(OP_EMBED_LOCAL)\n", workingDir, meshDir)
 
 		if tcpAddr != "" {
 			// Pre-initialize server once so mesh is loaded in memory;
 			// clone per TCP connection via WithTransport.
 			stdioTransport := mcp.NewStdioTransport()
-			templateServer := mcp.NewServer(stdioTransport, workingDir, meshDir, embedEndpoint)
+			templateServer := mcp.NewServer(stdioTransport, workingDir, meshDir)
 			if err := mcp.ServeTCP(tcpAddr, templateServer); err != nil {
 				fmt.Fprintf(os.Stderr, "mimic: tcp server error: %v\n", err)
 				os.Exit(1)
@@ -252,7 +248,7 @@ func main() {
 
 		// Start MCP server over stdio with deterministic working directory
 		transport := mcp.NewStdioTransport()
-		server := mcp.NewServer(transport, workingDir, meshDir, embedEndpoint)
+		server := mcp.NewServer(transport, workingDir, meshDir)
 		if err := server.Run(); err != nil {
 			fmt.Fprintf(os.Stderr, "mimic: server error: %v\n", err)
 			os.Exit(1)

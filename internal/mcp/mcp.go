@@ -77,10 +77,10 @@ type Server struct {
 	tools             []Tool
 	orchestrator      *orchestrator.Orchestrator
 	workingDir        string
-	meshHandler       *MeshHandler
-	projectMapHandler *ProjectMapHandler
-	exaHandler        *ExaHandler
-	planHandler       *PlanHandler
+	mesh       *MeshController
+	index *DumbIndex
+	research        *Research
+	planner       *Orchestrator
 }
 
 // Tool describes an available operation
@@ -92,15 +92,15 @@ type Tool struct {
 }
 
 // NewServer creates an MCP server.
-func NewServer(t Transport, workingDir, meshDir, embedEndpoint string) *Server {
+func NewServer(t Transport, workingDir, meshDir string) *Server {
 	s := &Server{
 		transport:         t,
 		orchestrator:      orchestrator.NewOrchestrator(10000.0, 1000000.0),
 		workingDir:        workingDir,
-		meshHandler:       NewMeshHandler(meshDir, embedEndpoint),
-		projectMapHandler: NewProjectMapHandler(workingDir, embedEndpoint),
-		exaHandler:        NewExaHandler(exa.LoadConfigFromEnv()),
-		planHandler:       NewPlanHandler(),
+		mesh:       NewMeshController(meshDir),
+		index: NewDumbIndex(workingDir),
+		research:        NewResearch(exa.LoadConfigFromEnv()),
+		planner:       NewOrchestrator(),
 	}
 	s.buildTools()
 	return s
@@ -203,59 +203,59 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 
 		// Route mesh tools through Go handler (not C-core)
 		if params.Name == "MESH_QUERY" {
-			resp.Result = s.meshHandler.HandleMeshQuery(params.Arguments)
+			resp.Result = s.mesh.HandleMeshQuery(params.Arguments)
 			return resp
 		}
 		if params.Name == "MESH_STATUS" {
-			resp.Result = s.meshHandler.HandleMeshStatus()
+			resp.Result = s.mesh.HandleMeshStatus()
 			return resp
 		}
 		if params.Name == "EXECUTE_PATTERN" {
-			resp.Result = s.meshHandler.HandleExecutePattern(params.Arguments)
+			resp.Result = s.mesh.HandleExecutePattern(params.Arguments)
 			return resp
 		}
 
 		// Route project map tools
 		if params.Name == "PROJECT_MAP_INDEX" {
-			resp.Result = s.projectMapHandler.HandleIndex()
+			resp.Result = s.index.HandleIndex()
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_STATUS" {
-			resp.Result = s.projectMapHandler.HandleStatus()
+			resp.Result = s.index.HandleStatus()
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_QUERY_SYMBOL" {
-			resp.Result = s.projectMapHandler.HandleQuerySymbol(params.Arguments)
+			resp.Result = s.index.HandleQuerySymbol(params.Arguments)
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_SEARCH_TEXT" {
-			resp.Result = s.projectMapHandler.HandleSearchText(params.Arguments)
+			resp.Result = s.index.HandleSearchText(params.Arguments)
 			return resp
 		}
 		if params.Name == "WORKSPACE_SYNTHESIZE" {
-			resp.Result = s.projectMapHandler.HandleSynthesize()
+			resp.Result = s.index.HandleSynthesize()
 			return resp
 		}
 		if params.Name == "MESH_AUTO_APPLY" {
-			resp.Result = s.meshHandler.HandleMeshAutoApply(params.Arguments)
+			resp.Result = s.mesh.HandleMeshAutoApply(params.Arguments)
 			return resp
 		}
 		if params.Name == "PLAN_GENERATE" {
-			resp.Result = s.planHandler.HandleGeneratePlan(params.Arguments)
+			resp.Result = s.planner.HandleGeneratePlan(params.Arguments)
 			return resp
 		}
 
 		// Route Exa tools
 		if params.Name == "EXA_SEARCH" {
-			resp.Result = s.exaHandler.HandleExaSearch(params.Arguments)
+			resp.Result = s.research.HandleExaSearch(params.Arguments)
 			return resp
 		}
 		if params.Name == "EXA_FETCH" {
-			resp.Result = s.exaHandler.HandleExaFetch(params.Arguments)
+			resp.Result = s.research.HandleExaFetch(params.Arguments)
 			return resp
 		}
 		if params.Name == "MIMIC_RESEARCH" {
-			resp.Result = s.exaHandler.HandleMimicResearch(params.Arguments)
+			resp.Result = s.research.HandleMimicResearch(params.Arguments)
 			return resp
 		}
 
@@ -308,9 +308,9 @@ func (s *Server) WithTransport(t Transport) *Server {
 		tools:             s.tools,
 		orchestrator:      s.orchestrator,
 		workingDir:        s.workingDir,
-		meshHandler:       s.meshHandler,
-		projectMapHandler: s.projectMapHandler,
-		exaHandler:        s.exaHandler,
-		planHandler:       s.planHandler,
+		mesh:       s.mesh,
+		index: s.index,
+		research:        s.research,
+		planner:       s.planner,
 	}
 }

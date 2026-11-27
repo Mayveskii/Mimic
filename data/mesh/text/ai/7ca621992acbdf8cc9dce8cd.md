@@ -1,0 +1,31 @@
+# Slot: 7ca621992acbdf8cc9dce8cd
+## Domain
+ai
+
+## Invariant
+intent.go
+
+## Context
+			// first word is filename
+			parts := strings.SplitN(rest, " ", 2)
+			if len(parts) >= 1 {
+				params["name"] = parts[0]
+				if len(parts) == 2 {
+					params["correction"] = parts[1]
+				}
+				return "correct-doc", params
+			}
+		}
+	}
+
+	return "", nil
+}
+
+
+## Embedding
+AAABAAD/AP4BAAAAAAAAAAEAAAACAAD+Af8A/wIAAAAAAAAAAAAA/QAAA/0AAAD+AP8A+wAAAAAAAAAAAAAAAAD/AgAAAAIAAAAAAAAAAAABAAAAAP4A/wAAAQAAAAAAAAADAAAAAAAAAAD/AgAAAAAAAAAAAAAAAAAI+wAAAAAAAAAAAwAB/gAAEQAAAAAAAf8BAAAAAP8AAAD8AAABAAEAAAAA/gD9AAAA/gAAAf8DAAAAAQAAAAD9AAAAAAD+AAAD/QAAAf8A/gAAAQAAAAL8AvsA/gAAAAAAAAAAAAAA/wD8AP4DAAAAAP8AAAEAAP4AAAAAAQAAAAD/AgABAAD9Av8DAAQAAgAAAAX/AAABAAEABf4AAAD+AAADAAAAAP4AAAD7AAAAAAAAAgAA/gIAAAAA/wH9AAAAAAAAAAAHAAAAAAAAAAAAAP8AAAAABQAA/QAAAAAAAAAAAAABAAMAAP8YAAD+CP8AAAAAAAAIAAAAAQAA/wQAA/8A/gAA
+
+## Metadata
+- source: /tmp/opencode/domain_ai_full/code_comments/intent.go
+- weight: 1.00
+
