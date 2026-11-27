@@ -74,6 +74,9 @@ func main() {
 		total := 0
 	seen := map[string]bool{}
 	for _, f := range files {
+		if isPrivateSource(f) {
+			continue
+		}
 		data, err := os.ReadFile(f)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "read %s: %v\n", f, err)
@@ -142,7 +145,6 @@ func isTextExt(p string) bool {
 }
 
 func headersTitle(text, fallback string) string {
-	for _, line := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "# ") {
 			return strings.TrimPrefix(t, "# ")
