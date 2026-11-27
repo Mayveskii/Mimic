@@ -81,7 +81,7 @@ survival < 0.1  → discard
 
 ### 2. Mimicry — Best Behaviors from Top Repos
 
-Analyzes 16 Mayveskii/* repos and selects HOW to implement:
+Analyzes repos u wish and selects HOW to implement:
 
 | Source Repo | Behavior | Applied In Mimic |
 |-------------|----------|-----------------|
