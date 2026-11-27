@@ -35,5 +35,5 @@ AAAAAAAAAAAFAAD/AQAAAAUAAP8AAAD/AQAB+wAAAAABAAAAAf8E+AD8AP8A/wD/AAAE/wcABQAGAAH/
 
 ## Metadata
 - source: /tmp/opencode/domain_ai/git_source/ops.c
-- weight: 1.00
+- weight: 1.50
 

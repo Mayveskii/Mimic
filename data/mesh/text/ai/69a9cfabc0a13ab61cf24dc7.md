@@ -48,5 +48,5 @@ AgABAAH/AAADAAAAAP8BAAD+AP8CAAMAAAAAAAP/AP0D/wEAAP8AAAD/AgAC/wMAAPoA/wL+AgAAAAH/
 
 ## Metadata
 - source: /tmp/opencode/domain_ai_full/code_comments/safe_action.go
-- weight: 1.00
+- weight: 1.50
 

@@ -63,5 +63,5 @@ AAAAAAAAA/0DAAAAAAAAAAMAAPwA/gAAAAAAAAAAAPwAAAAAAAAC/gAAAQACAAAAAP0AAAAAAAAEAAMA
 
 ## Metadata
 - source: /tmp/opencode/domain_ai_full/code_comments/quality_matrix.go
-- weight: 1.00
+- weight: 1.50
 

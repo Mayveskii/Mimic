@@ -24,5 +24,5 @@ BAAC/QEABf8E/wD+AP8A/wH/APgDAAD9AP0BAAH/Av8AAAH9BPwC/QAAAP8A/wD+AP8C/wP/AP8B/wEA
 
 ## Metadata
 - source: /tmp/opencode/domain_ai/git_source/log.txt
-- weight: 1.00
+- weight: 1.50
 

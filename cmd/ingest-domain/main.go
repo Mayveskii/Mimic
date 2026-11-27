@@ -177,23 +177,24 @@ func slotID(file string, idx int) string {
 }
 
 // slotWeight assigns proven-experience weight:
-//   - sources from .git trees (commit/diff/log history) -> 1.5
+//   - .git related sources (git logs, diffs, history, .git paths) -> 1.5
 //   - files with dense '#' comments (code/config with explanatory comments) -> 1.5
 //   - otherwise -> 1.0
 func slotWeight(file, text string) float64 {
 	lowerFile := strings.ToLower(file)
-	// .git-backed sources carry verified change history
-	if strings.Contains(lowerFile, ".git") ||
-		strings.Contains(lowerFile, "/branches/") ||
-		strings.Contains(lowerFile, "/logs/") ||
-		strings.HasSuffix(lowerFile, ".diff") ||
-		strings.HasSuffix(lowerFile, ".patch") {
-		return 1.5
+
+	// .git-backed sources: paths containing ".git" or a git-named dir
+	gitHint := []string{".git", "git_source", "/logs/", "/branches/", "/refs/",
+		"git_log", "git_diff", "log.txt", "diff.txt", ".patch", ".diff"}
+	for _, h := range gitHint {
+		if strings.Contains(lowerFile, h) {
+			return 1.5
+		}
 	}
 	// '#' comment lines carry developer intent about the code
 	codeExt := false
 	switch strings.ToLower(filepath.Ext(file)) {
-	case ".c", ".h", ".go", ".py", ".rs", ".sh", ".yaml", ".yml", "toml",
+	case ".c", ".h", ".go", ".py", ".rs", ".sh", ".yaml", ".yml", ".toml",
 		".dockerfile", ".conf", ".cfg":
 		codeExt = true
 	case "":
@@ -211,7 +212,8 @@ func slotWeight(file, text string) float64 {
 		if t == "" {
 			continue
 		}
-		if strings.HasPrefix(t, "#") {
+		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, "//") ||
+			strings.HasPrefix(t, "/*") || strings.HasPrefix(t, "*") {
 			comment++
 		}
 		total++
