@@ -1,162 +1,107 @@
 # Mimic
 
-> **Execution layer for AI agents that doesn't hallucinate.**
->**https://docs.github.com/**
+> Mimic demonstrates **computational maximum** for AI agents — solving tasks *optimally*:
+> fetch a proven trajectory from known-space memory instead of re-deriving it, rank the
+> optimal next steps, guide the model with bounded bias, and validate the outcome. It is an
+> MCP server + C-core (a deterministic, validated runtime); it runs locally and privately,
+> but its essence is computational optimality — not mere locality, and not a distributed hub.
 
-Mimic is an MCP server with a C-core execution engine — not a wrapper around bash, but a deterministic runtime that validates every operation before it runs, measures cost, and rolls back on failure.
-
----
-
-## For Sponsors: Why This Matters
-
-AI agents waste billions of tokens on trial-and-error. 
-
-- **Claude Code** retries failed commands ad-hoc
-- **Cursor** executes without validation
-- **Every agent** treats tools like `git`, `make`, `docker` as black boxes
-
-**Mimic changes the equation:**
-
-| Without Mimic | With Mimic |
-|---------------|------------|
-| Model guesses arguments → crashes → retries → **$$$ burned** | Schema validates before run → zero retries → **30-50% token savings** |
-| `git log` returns 5000 lines → 25K tokens | RTK compression → 250 tokens → **95% context saved** |
-| Agent calls `rm -rf` by accident | Conflict matrix blocks destructive sequences |
-| No offline knowledge | Mesh of distilled production patterns — works without internet |
-
-**Result**: Agents execute faster, cheaper, safer. And every execution improves the knowledge base.
+Mimic is **not** the agent. The agent (Claude, GPT, Kimi, …) stays fully autonomous;
+Mimic is an optional tool it may call. It is not a bash wrapper — it is a deterministic
+runtime that validates each OpPacket (schema + conflict matrix + budget + permission)
+**before** execution, measures cost, and can roll back on failure.
 
 ---
+
+## What it actually does (verified)
+
+- **Deterministic C-core** (`core/` → `libcore.a`): file / git / build / mesh / embed
+  operations in RAM with real syscalls. Conflict matrix, energy-cost matrix, measured
+  per-op latency, rollback on failure. No per-op network.
+- **Validated tool surface** (Go MCP server, stdio or TCP): every tool has a JSON Schema;
+  chains are validated before they run.
+- **Pattern memory**: `data/mesh/slots.bin` — **842,505** distilled pattern slots
+  (verified by `query-slots`), searched offline by weighted cosine. Works without internet.
+- **Head start for a local model**: for colibri · Qwen4-35B-A3B (engine `qwen38`), Mimic's
+  C-core can produce a known-space slice and a bounded int8 logit-bias ("help, not
+  restrict"). Wiring that bias into colibri's sampler needs a fork adapter — planned, not
+  yet built (see `docs/MESH_VISION.md`).
 
 ## Architecture
 
 ```
- ┌─ AI Agent (Claude, GPT, Kimi — autonomous, optional to use Mimic)
- │
+ ┌─ AI Agent (autonomous; using Mimic is optional)
  │  JSON-RPC over stdio / TCP
  ↓
- ┌─────────────────────────────────┐
- │ MCP Server (Go)                 │  Tool routing, web search (Exa), mesh query
- │ • 48 tools available            │
- │ • JSON Schema for every arg     │
- └──────────┬──────────────────────┘
-            │
+ ┌────────────────────────────┐
+ │ MCP Server (Go)            │  tool routing · Exa web search · mesh query
+ └──────────┬─────────────────┘
             ▼
- ┌─────────────────────────────────┐
- │ Orchestrator (Go)               │  6-phase pipeline:
- │                                 │  1. Classify intent
- │                                 │  2. Plan → OpPacket chain
- │                                 │  3. Validate (conflict + budget + permission)
- │                                 │  4. Execute via CGO
- │                                 │  5. Verify (2-vote adversarial)
- │                                 │  6. Respond + compress
- └──────────┬──────────────────────┘
-            │
+ ┌────────────────────────────┐
+ │ Orchestrator (Go)          │  classify → plan OpPacket chain → validate
+ │                            │  → execute (cgo) → verify → respond
+ └──────────┬─────────────────┘
             ▼
- ┌─────────────────────────────────┐
- │ C-Core (C)                      │  96 OpCodes, real syscalls
- │ • ops_execute_chain()           │  • stat(), open(), git, make, curl
- │ • Conflict matrix [96×96]       │  • Measured latency per op
- │ • Energy cost [tokens, μs, bytes│  • Rollback on failure
- └──────────┬──────────────────────┘
-            │
+ ┌────────────────────────────┐
+ │ C-Core (C, libcore.a)      │  ops_execute_chain · conflict matrix ·
+ │                            │  energy cost · measured latency · rollback
+ └──────────┬─────────────────┘
             ▼
          Linux
 ```
 
----
+## Two knowledge sources
 
-## Two Knowledge Sources (Proven Patterns)
+1. **Distillation** — production code that survived. From real repos (etcd, k8s,
+   go-ethereum, …): `git blame` → survival index → high-survival patterns → mesh slots.
+   Offline, local files.
+2. **Mimicry** — behavior (not code) selected from *proven implementations*: the best
+   approach from any source that has demonstrated it works. `Mayveskii/*` repos (hermes-agent,
+   gastown, bun, rtk, graphify, …) are the current curated set in
+   `mimicrya/behavior-sources.yaml` — an example, **not the boundary**.
 
-### 1. Distillation — Production Code That Survived
+## Tool surface
 
-Takes 90+ production repos (etcd, k8s, go-ethereum, Redis, nginx...):
-```
-git blame → survival index = surviving_lines / total_added
-survival ≥ 0.7  → mesh slot (proven pattern)
-survival < 0.1  → discard
-```
-
-**Offline. Local `.gob` files. No API calls.**
-
-### 2. Mimicry — Best Behaviors from Top Repos
-
-Analyzes 16 Mayveskii/* repos and selects HOW to implement:
-
-| Source Repo | Behavior | Applied In Mimic |
-|-------------|----------|-----------------|
-| bun | Phase graph + 2-vote verify | Orchestrator + Quality |
-| rtk | Token compression pipeline | RTK compression (95% reduction) |
-| exa-mcp-server | Web search + rate limiting | Exa integration |
-| graphify | IDF-weighted graph search | Mesh query |
-
-**Not copying code. Selecting approach.**
-
----
-
-## Tools (48 Total)
-
-**System**: file ops, dir ops, env, exec  
-**Build**: compile, link, test, deploy, clean  
-**Git**: status, diff, add, commit, branch, checkout  
-**Network**: HTTP GET/POST, TCP  
-**Mesh**: query, execute_pattern, auto_apply, status  
-**ProjectMap**: index, query_symbol, search_text, synthesize  
-**Exa**: search_web, fetch_content, deep_research  
-**Plan**: generate_validated_plan  
-
-Every tool has JSON Schema, cost metrics, safety level.
-
----
+System (file / dir / env / exec) · Build (compile / link / test / deploy / clean) ·
+Git (status / diff / add / commit / branch / checkout) · Network (HTTP / TCP) ·
+Mesh (query / execute_pattern) · ProjectMap (index / symbol / search / synthesize) ·
+Exa (search / fetch / research) · Plan (generate_validated_plan). Every tool carries a
+JSON Schema, cost metrics, and a safety level. The exact tool/opcode counts live in the
+code (`internal/mcp/tool_schemas.go`, `core/ops.h`) — not restated here to avoid drift.
 
 ## Quick Start
 
 ```bash
-# 1. Build (C-core + Go)
-make build
-
-# 2. Configure
-cp .env.example .env
-# Set EXA_API_KEY for web search (optional — mesh works offline)
-
-# 3. Run
-./bin/mimic serve              # stdio MCP (for opencode, Claude Code)
-./bin/mimic serve --tcp :1337  # TCP mode (for remote agents)
-
-# 4. Test
-make test          # Go + C tests
-make check         # lint + test + semantics
+make build                 # C-core (libcore.a) + Go (bin/mimic)
+cp .env.example .env       # set EXA_API_KEY for web search (optional; mesh is offline)
+./bin/mimic serve          # stdio MCP        (or: serve --tcp :1337)
+make check                 # lint + test + semantics + config
 ```
 
----
+Secrets: put API keys in `.env` (gitignored) or `~/.mimic/.env`; the Exa loader reads
+them at startup (`internal/tool/exa/env_loader.go`).
 
-## Roadmap: From Passive Tool to Autonomous Agent
+## Roadmap (aspirational — not claims)
 
-| Stage | What | When |
-|-------|------|------|
-| **0 — Passive** ✅ | Agent asks → Mimic executes | Now |
-| **1 — Proactive** | Suggests next steps before being asked | v0.4 |
-| **2 — Planning** | Generates multi-step plans with checkpoints | v0.5 |
-| **3 — Generative** | Proposes new patterns from session logs | v0.6 |
-| **4 — Autonomous** | Self-directed learning, no human intervention | v0.7 |
+| Stage | What | Status |
+|-------|------|--------|
+| Passive | agent asks → Mimic runs a validated chain | **works now** |
+| Proactive | suggests next steps before being asked | planned |
+| Self-improving | verified trajectories → `journal_op` WAL → compiled back into slots | C-core ready (`journal_op`), wiring planned |
 
-**Collective Intelligence**: When multiple agents use Mimic, their mesh graphs merge. The more agents use it, the smarter it gets — for everyone.
+Mimic runs **locally and privately** — that is how it deploys, not what it is. The point is
+computational optimality (optimal solving, paths, trajectories, actions). It is **not** a
+distributed hub: there is no "collective intelligence" mesh (removed from the docs as
+unverified).
 
----
+## License
 
-## Stats
+MIT.
 
-- **48 MCP tools**
-- **18 domain mesh graphs** (offline knowledge)
-- **90+ production repos** in distillation pipeline
-- **95% token reduction** via RTK compression
-- **MIT License**
+## Read more
 
----
-
-## Read More
-
-- `specs/01-AGENTS.md` — Rules for agents working on Mimic
-- `specs/02-ARCHITECTURE.md` — Components, flows, boundaries
-- `docs/adr/` — Every non-trivial decision (11 ADRs)
-- `docs/architecture/ROADMAP_AUTONOMY.md` — 4-stage autonomy plan
+- `AGENTS.md` — rules for agents working on Mimic
+- `specs-v2/` — specifications (c-core, domains, invariants, patterns)
+- `docs/MESH_VISION.md` — what Mimic is, grounded
+- `docs/adr/` — architecture decision records
+- `cookbook/` — real tool-call recipes

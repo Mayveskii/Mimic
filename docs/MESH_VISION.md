@@ -1,275 +1,103 @@
-# Mimic Mesh — Distributed Deep Cache Specification
+# Mimic — Pattern Memory & Soft Guidance for colibri
 
-> **Vision:** The more participants, the stronger we become.
+> **Honest scope.** Mimic's essence is **computational optimality** — solving tasks along the
+> optimal path / trajectory / action: fetch a proven trajectory from known-space memory instead
+> of re-deriving it, rank optimal next steps, guide the model with bounded bias, validate the
+> outcome. It deploys **locally and privately** alongside colibri — locality is deployment, not
+> essence — and it is **not** a distributed hub. Numbers below are verified on this machine;
+> aspirational items are marked and are **not** claims.
 >
-> A shared knowledge mesh where every solved task becomes a reusable pattern, distributed across all nodes. Network effect: 1 participant = local intelligence, 1000 participants = collective superintelligence.
+> Earlier drafts carried unverifiable "distributed superintelligence / mesh-hub / sponsor economics"
+> material, a wrong slot count, and marketing percentages. That content was removed. This file states
+> only what is built, tested, or explicitly planned.
 
 ---
 
-## Problem: AI Agents Start From Zero Every Time
+## 1. What Mimic is (verified)
 
-Every AI agent session today:
-1. Receives a task
-2. Explores the codebase from scratch
-3. Makes the same mistakes other agents already made
-4. Solves it (maybe)
-5. **Forgets everything** when session ends
+Mimic gives a local model — colibri · **Qwen4-35B-A3B** via engine **qwen38** — a *known-space head
+start*: proven patterns distilled from real repositories, fetched instead of re-derived each session.
+It is an optional MCP tool: the agent stays autonomous; when it calls Mimic, it gets a validated
+OpPacket chain backed by distilled patterns.
 
-**Waste:** 60-80% of tokens spent on rediscovery.
+- **Memory:** `data/mesh/slots.bin` — **842,505** pattern slots (verified by `query-slots`).
+  Format: `MCSK` header (magic | u32 ver | u64be n_slots | u64be text_start) + `n` slots of
+  `SLOT_STRIDE = 400` (`int8 vec[384] | u32be off | u32be len | f64be weight`) + a text pool.
+- **C-core** (`core/` → `libcore.a`): deterministic ops in RAM, no network.
+  | Opcode | Module | Role |
+  |---|---|---|
+  | `0xC0` | `mesh_op` | MESH_QUERY — pattern lookup (bridges to Go registry) |
+  | `0xC5` | `embed_op` | int8[384] vectorizer (FNV-1a + char n-grams 2..4) + batch/cosine scan |
+  | `0xC6` | `allstartz` | slot scan → candidates (weighted cosine via `cosine_scan_topk`) |
+  | `0xC7` | `radix_sort` | LSD radix sort + sparse int8 `nudgefield` (logit-bias dirty list) |
+  | `0xC8` | `chargelogic` | energy / KV-anchor / ring-history regulator |
+  | `0xC9` | `verify_op` | target-state judge (gates momentum + experience write) |
+  | `0xCA` | `journal_op` | append-only WAL (`asz_hot.wal`, CRC32) |
+  | `0xD0` | `pattern_op` | EXECUTE_PATTERN — ActionBytes from a mesh slot |
+- **Tested:** `core-test` **25/25 PASS**. Benchmarks (this machine): `braincount` **~2.2 µs** @ N=64,
+  `nudgefield` rebuild **~1.1 µs** @ N=256.
+- **Bridge:** Go `internal/cgo` links `libcore.a` (`-lcore -lm -lcrypto`). `query-slots` reproduces
+  the Go reference cosine over all 842,505 slots — **СВЕРКА: СОВПАЛ**.
 
-## Solution: Deep Cache Mesh
+## 2. Core idea
 
-```
-Before Mesh:
-┌─────────┐     ┌─────────┐     ┌─────────┐
-│ Agent A │     │ Agent B │     │ Agent C │
-│ Learns  │     │ Learns  │     │ Learns  │
-│ Alone   │     │ Alone   │     │ Alone   │
-└─────────┘     └─────────┘     └─────────┘
-   No sharing. No memory. Every agent starts from zero.
+*«2+2 всегда 4, но не обязательно вычислять снова.»* A solved pattern becomes a slot; the next
+similar task **fetches** it instead of re-deriving. Guidance is **soft** — a bounded int8 bias
+("help, not restrict") — so the model **keeps its reasoning loop** and improvises on the novel delta.
 
-After Mesh:
-         ┌─────────────────────────────┐
-         │      Mimic Mesh Hub         │
-         │  ┌───────────────────────┐  │
-         │  │    Deep Cache         │  │
-         │  │  100,000+ mesh slots   │  │
-         │  │  Survival-indexed     │  │
-         │  │  Z-density ranked     │  │
-         │  └───────────────────────┘  │
-         └──────────────┬──────────────┘
-                        │
-       ┌────────────────┼────────────────┐
-       │                │                │
-   ┌───▼───┐      ┌───▼───┐      ┌───▼───┐
-   │Agent A│      │Agent B│      │Agent C│
-   │Node 1 │      │Node 2 │      │Node 3 │
-   └───┬───┘      └───┬───┘      └───┬───┘
-       │              │              │
-   Receives mesh      Receives mesh  Receives mesh
-   slot for task      slot for task  slot for task
-   "Build Go proj"    "Git rebase"   "Refactor loop"
-   (proven pattern)   (proven pattern)(proven pattern)
-```
+## 3. How it reaches the model (grounded in colibri, not wishful)
 
-## Architecture
-
-### Phase 1: Local Deep Cache (Current — v0.1)
-
-**What it is:**
-- 13,611 artifacts from 90+ production repos (etcd, k8s, go-ethereum, ...)
-- Each artifact: git blame → survival index → best commits → mesh slot
-- Stored locally in `data/seeds/` and `data/matrices/`
-
-**How it works:**
-1. **Distillation pipeline** (`data/extraction/distill.py`):
-   - Clone production repo
-   - `git blame` every line → calculate survival index
-   - Extract high-survival patterns (functions, structs, error handling)
-   - Package into mesh slot with metadata
-
-2. **Quality gate** (`data/extraction/quality_gate.py`):
-   - 13 QAC checks (syntax, safety, testability, etc.)
-   - Artifact precision = SI × invariant_coverage × extraction_reproducibility
-   - Threshold: precision ≥ 0.8 (all current artifacts qualify)
-
-3. **Local usage:**
-   - Agent asks "How do I handle errors in Go?"
-   - Search local mesh slots for `error_handling` domain
-   - Return highest Z-density pattern: `if err != nil { return fmt.Errorf("...: %w", err) }`
-   - **No API call needed. Instant. Free.**
-
-### Phase 2: Shared Mesh Hub (v0.2+)
-
-**New component: `mimic-mesh` server**
-
-```go
-// Mesh node protocol (port 1557)
-type MeshNode struct {
-    NodeID       string           // Unique node identifier
-    Capacity     MeshCapacity     // Tokens/sec, memory, CPU
-    Reputation   float64          // Based on contribution quality
-    LastHeartbeat time.Time        // Health check
-}
-
-type MeshSlot struct {
-    SlotID       string           // SHA256 of content
-    Domain       string           // e.g., "error_handling", "git_workflow"
-    Pattern      []byte           // The distilled pattern (code, config, etc.)
-    SourceRepo   string           // Where this pattern survived
-    SurvivalIndex float64         // 0.0-1.0, git blame metric
-    ZDensity     float64           // Knowledge density score
-    Precision    float64           // Quality gate score
-    UsageCount   uint64            // How many times applied
-    SuccessRate  float64          // Success / (success + failure)
-    Timestamp    time.Time         // When added to mesh
-    Contributor  string           // Node that contributed this slot
-}
-
-type MeshExchange struct {
-    // Node announces: "I have these slots"
-    AnnounceSlots []string        // SlotID hashes
-    
-    // Node requests: "I need slots for domain X"
-    RequestDomain string
-    RequestFilter MeshFilter      // Min SI, min Z-density, etc.
-    
-    // Node contributes: "Here's a new slot"
-    NewSlots      []MeshSlot
-    
-    // Mesh responds: "Here are slots you requested"
-    ResponseSlots []MeshSlot
-}
-```
-
-**Communication protocol (port 1557):**
-
-| Message Type | Direction | Description |
-|--------------|-----------|-------------|
-| `ANNOUNCE` | Node → Hub | "I have slots [hash1, hash2, ...]" |
-| `REQUEST` | Node → Hub | "Send me slots for domain=X, SI>0.8" |
-| `RESPONSE` | Hub → Node | "Here are 12 slots matching your filter" |
-| `CONTRIBUTE` | Node → Hub | "Here's a new slot I distilled" |
-| `VERIFY` | Hub → Node | "Prove you can execute this slot correctly" |
-| `HEARTBEAT` | Node → Hub | "I'm alive, capacity: 50 tokens/sec" |
-
-**Mesh consensus rules:**
-1. **No central authority** — Hub is a coordinator, not a controller
-2. **Content-addressed** — Slots identified by SHA256, deduplicated globally
-3. **Survival-weighted reputation** — Nodes with high-SI contributions get priority access
-4. **Lazy sync** — Nodes pull only what they need, when they need it
-5. **Verification challenge** — Hub randomly asks nodes to prove they can execute contributed slots
-
-### Phase 3: Autonomous Mesh (v0.3+)
-
-**Self-organizing properties:**
+colibri qwen38 samples from a logits row:
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    Autonomous Mesh (v0.3+)                    │
-│                                                              │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐        │
-│  │  Node A     │  │  Node B     │  │  Node C     │        │
-│  │  (corporate)│  │  (personal) │  │  (cloud)    │        │
-│  │  10K slots  │  │  500 slots  │  │  50K slots  │        │
-│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘        │
-│         │                │                │                  │
-│         └────────────────┼────────────────┘                  │
-│                          ▼                                    │
-│              ┌─────────────────────┐                         │
-│              │   Gossip Protocol   │                         │
-│              │  (no central hub)   │                         │
-│              │  Nodes talk directly│                         │
-│              └─────────────────────┘                         │
-│                          │                                    │
-│         ┌────────────────┼────────────────┐                   │
-│         │                │                │                  │
-│    ┌────▼────┐     ┌────▼────┐     ┌────▼────┐            │
-│    │Leiden   │     │Leiden   │     │Leiden   │            │
-│    │Cluster 1│     │Cluster 2│     │Cluster 3│            │
-│    │Go repos │     │Rust     │     │Python   │            │
-│    └─────────┘     └─────────┘     └─────────┘            │
-│                                                              │
-│  Clusters self-organize by language/domain via similarity.   │
-│  No human labels needed.                                      │
-└─────────────────────────────────────────────────────────────┘
+step(m, prompt, np, 0)  ->  float *lo   /* lo[vocab]: the forward's logits row */
+serve_sample(lo, V, temp, top_p):
+    temp <= 0  -> argmax_first(lo, V)              /* greedy */
+    else       -> p[i] = expf((lo[i]-mx)/temp); nucleus top-p
 ```
 
-**Autonomous behaviors:**
-1. **Gossip sync** — Nodes periodically exchange slot hashes; fetch missing ones
-2. **Leiden clustering** — Slots self-organize into communities by similarity
-3. **Reputation decay** — Unused slots fade; frequently-used slots strengthen
-4. **Cross-pollination** — A Go pattern for error handling might improve a Rust pattern
-5. **Anti-entropy** — Detect and remove corrupted/outdated slots automatically
+**Constraint (verified):** colibri v2.4.0 **rejects an external `logit_bias`**
+(`openai_server.py`: *"Colibri does not support a non-empty `logit_bias` yet"*). There is **no** bias
+hook in the public API; `qwen38.c` computes `lo` then samples with no external input.
 
-## Numbers
+**Therefore the bias is applied by a fork adapter** (in `Mayveskii/colibri`, never upstream):
+1. Mimic produces a **sparse** bias: `nudgefield` yields a dirty list `(token_id, int8 bias)`.
+2. The adapter maps slot sugar-text → vocab token ids using **colibri's own tokenizer**
+   (the C-core deliberately leaves `token_id = -1`; tokenization lives in the engine).
+3. The adapter adds the sparse bias to the logits row **before** `serve_sample`:
+   `for each (tok,b) in dirty_list: lo[tok] += gravity * b`. Cost is O(dirty_list), not O(vocab).
+4. This mutates the same `lo` array `serve_sample`/`argmax_first` consume, so greedy and sampled
+   paths both see the gravity — exactly "bias before temperature / top_p / min_p".
 
-| Metric | Local (v0.1) | Mesh Hub (v0.2) | Autonomous (v0.3) |
-|--------|--------------|-----------------|-------------------|
-| Artifacts | 13,611 | 100,000+ | 1,000,000+ |
-| Repos | 90+ | 500+ | 5,000+ |
-| Participants | 1 (you) | 100+ nodes | 10,000+ nodes |
-| Z-Density | 0.72 avg | 0.85+ | 0.92+ |
-| Avg decision speed | ~2s | <500ms (cached) | <100ms (local cache) |
-| Token savings | 30-50% | 60%+ | 70%+ |
-| API calls needed | 80% of tasks | 40% of tasks | 20% of tasks |
+The **Head** (`internal/mcp`, owner WIP) is the Go-side bridge: per step it embeds the query, looks
+up the proven region in the mesh, and returns the best known move + a compact `control_prefix` — but
+only above a raw-similarity acceptance floor; below it it says `unknown_step` and leaves the decision
+to the model (it never invents a move).
 
-## Economics: Why Participate?
+## 4. Verified vs aspirational (no blurring)
 
-### For Individual Users
-- **Save tokens:** Local cache answers 60-80% of questions without API call
-- **Save time:** No rediscovery — proven patterns ready instantly
-- **Save money:** $0.01 per 1K tokens → cache saves $50-200/month for heavy users
+**Verified — built & tested on this machine:**
+- C-core modules above (25/25 tests); `slots.bin` memory (842,505 slots); cgo bridge; colibri qwen38
+  image (`b0a392d8eb53`, upstream v2.4.0).
 
-### For Organizations
-- **Knowledge retention:** Employee leaves, their distilled patterns stay in mesh
-- **Consistency:** All teams use same proven patterns (error handling, config, etc.)
-- **Compliance:** Audit trail of which patterns were used, when, with what success rate
+**Aspirational — planned, NOT implemented, NOT a claim:**
+- The colibri fork adapter (slot→token mapping + bias injection into `lo`).
+- Qwen4 import + stable run under limits; A/B measurement vs the B-arm.
+- Self-improvement loop: verified trajectories → `journal_op` WAL → compiled back into slots.
 
-### For the Network
-- **Data contribution:** Your private repos (hashed, not raw) improve global patterns
-- **Reputation:** High-quality contributors get priority access to scarce patterns
-- **Emergence:** No single node has all knowledge, but the mesh collectively knows everything
+**Removed as unverifiable ("вредонос"):** distributed mesh hub, gossip protocol, Leiden clustering,
+node reputation, "collective superintelligence", participation economics / sponsor pricing / freemium,
+"doesn't hallucinate", and specific token-savings / latency percentages. None exist in the codebase;
+stating them would be invention, not result.
 
-## Collaboration Model
+## 5. Roadmap (grounded)
 
-### Open Source Core (This Repo)
-- **Mimic server** — MCP tool execution, deterministic OpPackets
-- **Distillation pipeline** — Extract patterns from any git repo
-- **Mesh protocol** — Gossip, verification, consensus
-- **License:** MIT — use, modify, sell, no restrictions
-
-### Optional Mesh Hub Service (Future)
-- **Hosted coordination** — For users who don't want to run their own hub
-- **Premium features** — Advanced clustering, private mesh slots, SLA guarantees
-- **Freemium:** Free for open-source repos, paid for private repo distillation
-
-### Privacy
-- **Local-first:** All distillation happens on your machine
-- **Hash-only exchange:** Only SHA256(slot content) travels over network
-- **Selective sharing:** You choose which domains to share (Go patterns yes, company secrets no)
-- **Zero-knowledge verification:** Prove you have a slot without revealing its content
-
-## Technical Roadmap
-
-### v0.1 (Current) — Local Intelligence
-- ✅ 91 OpCodes with C-core execution
-- ✅ 13,611 artifacts in local cache
-- ✅ JSON Schema for 35 tools
-- ✅ RTK compression (95% token reduction)
-- ✅ Task decomposition
-- ✅ 6-phase orchestrator
-
-### v0.2 — Mesh Hub
-- [ ] `mimic mesh join` — Connect to hub
-- [ ] `mimic mesh sync` — Pull/push slots
-- [ ] Port 1557 mesh listener
-- [ ] Gossip protocol implementation
-- [ ] Reputation system
-- [ ] Verification challenges
-
-### v0.3 — Autonomous Mesh
-- [ ] Remove central hub, pure P2P
-- [ ] Leiden clustering for slot organization
-- [ ] Cross-domain pattern transfer
-- [ ] Reputation decay and renewal
-- [ ] Anti-entropy protocol
-
-### v0.4 — Advanced Intelligence
-- [ ] Predictive pre-fetch: "You'll need Go error handling soon"
-- [ ] Automatic pattern synthesis: "Combine error_handling + logging + metrics"
-- [ ] Differential privacy: Contribute patterns without revealing source
-
-## References
-
-- **Leiden clustering:** [Traag et al., 2019](https://arxiv.org/abs/1810.08473) — Community detection in large networks
-- **Content-addressed storage:** IPFS / git — deduplication via SHA256
-- **Gossip protocols:** [Demers et al., 1987](https://dl.acm.org/doi/10.1145/41840.41841) — Epidemic algorithms for replicated database maintenance
-- **Survival analysis:** [Cox proportional hazards](https://en.wikipedia.org/wiki/Proportional_hazards_model) — Applied to code longevity
-- **Pattern extraction:** [BAXTER et al., 1998](https://ieeexplore.ieee.org/document/732127) — Clone detection via AST
+1. **C-core modules** — done (25/25 tests, benchmarks in target).
+2. **colibri fork adapter** — map slots→tokens, inject sparse int8 bias into `lo` before sampling.
+3. **Qwen4 stable run** — `coli import` → `coli plan` (CPU + Vega 8 + 30 GB) → limits
+   (mem_limit ~24G, expert cap, `Q38_MAXT=8192`, `OMP_NUM_THREADS=8`) → observe PERF/DONE, A/B.
+4. **Self-improvement** — `verify_op` + `journal_op` feed proven trajectories back into the memory.
 
 ---
 
-**Built for agents, by agents.**
-
-*The mesh doesn't replace AI — it makes AI 10x more efficient by never solving the same problem twice.*
+*Local-first. Private. The model keeps its reasoning; Mimic only shortens the road to the known.*

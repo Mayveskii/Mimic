@@ -3,7 +3,7 @@
 > **Tier:** 2 (Tool chain)  
 > **Complexity:** Medium  
 > **Status:** ✅ Tested and passing  
-> **Token savings:** 15% (RTK compression on git status)
+> **Token savings:** not measured — omitted (facts only)
 
 ## Problem
 
@@ -98,13 +98,14 @@ internal/mcp/tool_schemas.go| 24 ++++++++++++++++++++++--
 **Before fix:** Empty output (worked in random cwd)
 **After fix:** Consistent output from project root
 
-## Before vs After
+## Why deterministic
 
-| Metric | Before (bash) | After (Mimic) |
-|--------|--------------|---------------|
-| Cwd errors | ~15% (wrong directory) | 0% (project root guaranteed) |
-| Output parsing | Manual (regex) | Structured JSON |
-| Safety | `git reset --hard` possible | Blocked by conflict matrix |
+- `GIT_STATUS` / `GIT_DIFF` accept `dir`, resolved against the project root — no
+  wrong-directory guessing.
+- Output is structured (not regex-scraped from a shell).
+- Destructive sequences are gated by the conflict matrix.
+
+_(Estimated error-rate percentages from earlier drafts were unmeasured — removed.)_
 
 ## Data Source
 
