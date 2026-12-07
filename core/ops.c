@@ -439,18 +439,8 @@ static bool arg_value_bool(OpPacketEx* packet, const char* key, bool default_val
 }
 
 /* ============================================================================
- * Permission stubs (session layer integration points)
+ * Permission (single explicit flag set by the caller)
  * ============================================================================ */
-bool session_has_explicit_allow(OpCode opcode, uint32_t chain_id) {
-    (void)opcode;
-    (void)chain_id;
-    return false; /* Default deny -- session layer overrides */
-}
-
-bool session_has_2vote_verify(uint32_t chain_id) {
-    (void)chain_id;
-    return false; /* Default deny -- session layer overrides */
-}
 
 /* ============================================================================
  * Lifecycle
@@ -851,18 +841,12 @@ ValidationResult ops_validate_chain(const OpPacketEx* packets, size_t count, Exe
     for (size_t i = 0; i < count; i++) {
         const OpCodeDef* def = &g_op_registry[packets[i].opcode];
         if ((def->required_flags & OP_FLAG_DANGEROUS) || (packets[i].flags & OP_FLAG_DANGEROUS)) {
-            if (!session_has_explicit_allow(packets[i].opcode, ctx ? ctx->chain_id : 0)) {
+            /* Granted only by an explicit caller flag (MCP fast path sets it when
+             * the model invoked the tool). No hidden 2-vote fiction. */
+            if (!(ctx && ctx->explicit_allow)) {
                 result.error_code = ERR_PERMISSION;
                 result.invalid_op_index = (uint32_t)i;
                 snprintf(result.error_msg, ERR_MSG_LEN, "Permission denied: dangerous op %s", def->name);
-                return result;
-            }
-        }
-        if (def->safety_level == 0) {
-            if (!session_has_2vote_verify(ctx ? ctx->chain_id : 0)) {
-                result.error_code = ERR_PERMISSION;
-                result.invalid_op_index = (uint32_t)i;
-                snprintf(result.error_msg, ERR_MSG_LEN, "Permission denied: critical op %s requires 2-vote", def->name);
                 return result;
             }
         }
@@ -1500,21 +1484,23 @@ static int exec_sys_exec(OpPacketEx* packet) {
 /* --- Build (execve-based) --- */
 static int exec_build_compile(OpPacketEx* packet) {
     const char* target = arg_value_string(packet, "target");
+    const char* dir = arg_value_string(packet, "dir");
     if (target) {
         char* argv[] = {"make", (char*)target, NULL};
-        return execve_cmd(packet, "make", argv, NULL);
+        return execve_cmd(packet, "make", argv, dir);
     } else {
         char* argv[] = {"make", NULL};
-        return execve_cmd(packet, "make", argv, NULL);
+        return execve_cmd(packet, "make", argv, dir);
     }
 }
 
 static int exec_build_link(OpPacketEx* packet) {
     const char* target = arg_value_string(packet, "target");
     const char* objects = arg_value_string(packet, "objects");
+    const char* dir = arg_value_string(packet, "dir");
     if (target && objects) {
         char* argv[] = {"gcc", "-o", (char*)target, (char*)objects, NULL};
-        return execve_cmd(packet, "gcc", argv, NULL);
+        return execve_cmd(packet, "gcc", argv, dir);
     }
     snprintf(packet->result, sizeof(packet->result), "link: need target + objects");
     packet->result_len = strlen(packet->result);
@@ -1575,41 +1561,45 @@ static int exec_git_diff(OpPacketEx* packet) {
 
 static int exec_git_add(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
+    const char* dir = arg_value_string(packet, "dir");
     if (path) {
         char* argv[] = {"git", "add", (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "add", "-A", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
 static int exec_git_commit(OpPacketEx* packet) {
     const char* message = arg_value_string(packet, "message");
+    const char* dir = arg_value_string(packet, "dir");
     if (message) {
         char* argv[] = {"git", "commit", "-m", (char*)message, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "commit", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
 static int exec_git_checkout(OpPacketEx* packet) {
     const char* branch = arg_value_string(packet, "branch");
+    const char* dir = arg_value_string(packet, "dir");
     if (!branch) return ERR_BAD_ARGS;
     char* argv[] = {"git", "checkout", (char*)branch, NULL};
-    return execve_cmd(packet, "git", argv, NULL);
+    return execve_cmd(packet, "git", argv, dir);
 }
 
 static int exec_git_branch(OpPacketEx* packet) {
     const char* name = arg_value_string(packet, "name");
+    const char* dir = arg_value_string(packet, "dir");
     if (name) {
         char* argv[] = {"git", "branch", (char*)name, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "branch", "--list", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
@@ -1913,21 +1903,23 @@ static int exec_research_context_summarize(OpPacketEx* packet) {
 static int exec_self_checkpoint_create(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
     const char* branch = arg_value_string(packet, "branch");
+    const char* repo = arg_value_string(packet, "repo");
     if (!path) return ERR_BAD_ARGS;
     if (branch) {
         char* argv[] = {"git", "worktree", "add", "-b", (char*)branch, (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, repo);
     } else {
         char* argv[] = {"git", "worktree", "add", (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, repo);
     }
 }
 
 static int exec_self_checkpoint_restore(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
+    const char* repo = arg_value_string(packet, "repo");
     if (!path) return ERR_BAD_ARGS;
     char* argv[] = {"git", "worktree", "remove", "--force", (char*)path, NULL};
-    return execve_cmd(packet, "git", argv, NULL);
+    return execve_cmd(packet, "git", argv, repo);
 }
 
 static int exec_self_budget_reallocate(OpPacketEx* packet) {

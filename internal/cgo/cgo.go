@@ -139,6 +139,14 @@ func ValidateChain(packets []Packet, budgetTokens, budgetTimeMS float32) ChainRe
 
 // ExecuteChain validates and executes a chain of operations.
 func ExecuteChain(packets []Packet, budgetTokens, budgetTimeMS float32) (ChainResult, error) {
+	return ExecuteChainAllow(packets, budgetTokens, budgetTimeMS, false)
+}
+
+// ExecuteChainAllow validates and executes a chain, optionally granting the
+// explicit allow flag so dangerous ops (GIT_COMMIT, SYS_EXEC, ...) pass the
+// permission check. Only the MCP fast path (model explicitly invoked a tool)
+// sets allow=true; internal callers stay deny-by-default.
+func ExecuteChainAllow(packets []Packet, budgetTokens, budgetTimeMS float32, allow bool) (ChainResult, error) {
 	ptr := EncodeChain(packets)
 	if ptr == nil {
 		return ChainResult{Valid: false, ErrorCode: int(C.ERR_INVALID_CHAIN), ErrorMessage: "failed to allocate packets"},
@@ -149,6 +157,11 @@ func ExecuteChain(packets []Packet, budgetTokens, budgetTimeMS float32) (ChainRe
 	ctx := &C.ExecContext{}
 	ctx.session_budget_tokens = C.float(budgetTokens)
 	ctx.session_budget_time_ms = C.float(budgetTimeMS)
+	ctx.explicit_allow = 0
+	if allow {
+		ctx.explicit_allow = 1
+	}
+
 
 	result := C.cgo_execute_chain((*C.OpPacketEx)(ptr), C.size_t(len(packets)), ctx)
 

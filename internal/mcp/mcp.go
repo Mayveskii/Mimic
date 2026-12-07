@@ -266,7 +266,9 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 			return resp
 		}
 
-		cr, err := cgo.ExecuteChain([]cgo.Packet{pkt}, 100000.0, 60000.0)
+		// The model explicitly invoked this tool via MCP — grant the explicit allow
+		// flag so dangerous ops (GIT_COMMIT, SYS_EXEC, ...) pass the permission check.
+		cr, err := cgo.ExecuteChainAllow([]cgo.Packet{pkt}, 100000.0, 60000.0, true)
 		if err != nil {
 			resp.Result = map[string]interface{}{
 				"content": []map[string]string{

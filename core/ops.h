@@ -279,6 +279,7 @@ typedef struct {
     char* patch_buffer;            /* Accumulated unified diff */
     size_t patch_buffer_len;
     size_t patch_buffer_cap;
+    int explicit_allow;            /* 1 = dangerous ops explicitly allowed (set by the caller) */
 } ExecContext;
 
 /* ============================================================================
@@ -334,10 +335,8 @@ void ops_best_effort_cleanup(OpPacketEx* packet, ExecContext* ctx);
 uint64_t ops_compute_state_hash(ExecContext* ctx);
 
 /* ============================================================================
- * Permission stubs (to be connected to session layer)
+ * Permission
  * ============================================================================ */
-bool session_has_explicit_allow(OpCode opcode, uint32_t chain_id);
-bool session_has_2vote_verify(uint32_t chain_id);
 
 /* Mesh lookup forward declaration */
 int exec_mesh_query(OpPacketEx* packet);
