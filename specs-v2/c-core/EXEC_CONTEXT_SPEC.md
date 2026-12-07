@@ -45,6 +45,11 @@ typedef struct {
     uint8_t denial_count;             // Consecutive denials this session
     uint8_t circuit_broken;           // 0=normal, 1=circuit broken
     
+    // Permission
+    int explicit_allow;               // 1 = dangerous ops granted (MCP fast path sets it
+                                      // when the model explicitly invoked the tool). The
+                                      // ONLY permission gate for OP_FLAG_DANGEROUS ops.
+    
     // Padding to 128-byte alignment
     uint8_t padding[36];
 } ExecContext;
