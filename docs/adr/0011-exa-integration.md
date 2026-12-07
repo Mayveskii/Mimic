@@ -3,6 +3,12 @@
 ## Status
 Proposed
 
+> **Relation to ADR-0009:** ADR-0009 (`0009-exa-api-integration.md`) is the broader Exa decision —
+> the 3-tier external-knowledge **ingestion pipeline** (EXA_SEARCH / EXA_FETCH / MIMIC_RESEARCH +
+> auto-ingestion fallback in the orchestrator). This ADR (0011) details the **MCP-facing web-search
+> tooling** and the API selection (Exa over SerpAPI/Tavily). Complementary, not duplicate: 0009
+> governs ingestion architecture, 0011 governs the search tools exposed to agents.
+
 ## Context
 
 Mimic needs web search capability to help AI agents research production patterns, library documentation, and best practices. After evaluating multiple search APIs (SerpAPI, Tavily, Exa), Exa was selected because:

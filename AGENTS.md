@@ -31,7 +31,7 @@ Mimic/
 ├── mimicrya/
 │   ├── behavior-sources.yaml  ← Mayveskii/* repos: which behaviors Mimic borrows
 │   └── repos-manifest.yaml    ← Production repos: distillation status
-├── docs/adr/              ← Architecture Decision Records (ADR-001..005)
+├── docs/adr/              ← Architecture Decision Records (ADR-0001..0012)
 ├── docs/architecture/     ← Deployment, performance, autonomy roadmap
 │   ├── DEPLOYMENT.md
 │   ├── MESH_PERFORMANCE.md

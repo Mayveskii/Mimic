@@ -91,7 +91,7 @@ fix/opcode-collision ──→ dev
 - **Files touched**: `internal/rtk/*.go`, `internal/mcp/tools_rtk.go`
 - **Blocked by**: `feat/mcp-server` (needs tool registration)
 - **Blocks**: None
-- **Key invariants**: 60-90% token reduction on supported commands, zero information loss on safety-critical output
+- **Key invariants**: zero information loss on safety-critical output. **Token-reduction figure (60-90%) is a TARGET — not yet measured/verified** (owner 2026-12-07: «я rtk не проверял — не уверен»); do not cite it as a proven result until benchmarked on real commands.
 
 ### `feat/config`
 - **Scope**: Koanf layered config — CoreConfig, MCPConfig, FeatureFlags, validation, strict unknown-key
