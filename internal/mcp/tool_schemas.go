@@ -1356,6 +1356,30 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 	{
+		Name:  "SUGARTHRILL",
+		Group: "mesh",
+		Description: "Allstartz memory scan (C-core OP_SUGARTHRILL, 0xC6): mmap-mount a slots.bin (MCSK) memory, embed the query text to int8[384], cosine-scan every slot (weighted sim*weight, big-endian weights) and return the top-k BrainCandidates — slot index, raw score, sugar boost, int8 bias, VERIFIED flag, and a text snippet. This is the fast known-area lookup over the compiled C-core mesh, the substrate the head reasons on. Read-only and safe. Token mapping is deliberately left unmapped (token_id=-1): slot-sugar -> vocabulary-token binding belongs to the colibri tokenizer adapter layer, not the C core.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"slots_path": map[string]interface{}{
+					"type":        "string",
+					"description": "Path to slots.bin (MCSK memory-mapped C-core mesh, e.g. data/mesh/slots.bin)",
+				},
+				"text": map[string]interface{}{
+					"type":        "string",
+					"description": "Query text to embed and scan the mesh for",
+				},
+				"topk": map[string]interface{}{
+					"type":        "integer",
+					"description": "Max candidates to return (1-64, default 5; cosine_scan caps at 64)",
+					"default":     5,
+				},
+			},
+			"required": []string{"slots_path", "text"},
+		},
+	},
+	{
 		Name:        "OPS_STATUS",
 		Group:       "system",
 		Description: "Runtime-measured per-op wall time profile (real energy). Lines: NAME runs avg_ns max_ns. Safe and readonly.",
