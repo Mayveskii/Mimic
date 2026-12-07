@@ -854,6 +854,42 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 
+	// ── Worktree / Checkpoints (git worktree add/remove) ──────────────
+	{
+		Name:        "SELF_CHECKPOINT_CREATE",
+		Group:       "system",
+		Description: "Create a git worktree for a task context: git worktree add -b <branch> <path>. Native isolation: each task branch is a sandbox sharing the object store.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Worktree path (absolute or relative to base repo)",
+				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "New branch name to create in the worktree (optional; detached HEAD if omitted)",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "SELF_CHECKPOINT_RESTORE",
+		Group:       "system",
+		Description: "Remove a git worktree: git worktree remove --force <path>. Discards the task sandbox and its changes.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Worktree path to remove",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+
 	// ── Plan Generation ────────────────────────────────────────────────
 	{
 		Name:        "PLAN_GENERATE",
