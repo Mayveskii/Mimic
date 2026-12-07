@@ -110,8 +110,24 @@ func NewServer(t Transport, workingDir, meshDir string) *Server {
 	// augmentation, if available. Strictly additive — the head falls back to the Go
 	// text-native registry when no slots.bin is present.
 	s.head.SetSlotsPath(resolveSlotsBin(workingDir))
+	// Ground the plan tool with the same mesh best-behavior the head uses, so
+	// PLAN_GENERATE returns a real "plan-gap" construction (best known path + honest
+	// gap + proven patterns) instead of an empty placeholder. Strictly additive wiring.
+	s.planner.head = s.head
+	s.planner.patternsDir = resolvePatternsDir(workingDir)
 	s.buildTools()
 	return s
+}
+
+// resolvePatternsDir locates specs-v2/patterns (proven practice skeletons) under the
+// working dir. Returns "" when absent, so the plan tool simply omits the patterns
+// field (no behaviour change).
+func resolvePatternsDir(workingDir string) string {
+	p := filepath.Join(workingDir, "specs-v2", "patterns")
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	return ""
 }
 
 // resolveSlotsBin locates the compiled slots.bin (MCSK C-core mesh) used for the
