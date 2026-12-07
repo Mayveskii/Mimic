@@ -133,15 +133,31 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 		rawSim = best.Similarity / best.Weight
 	}
 
-	// Acceptance: the AREA itself must match (raw similarity >= threshold).
-	// Weighted score alone must not promote a mismatched slot into "best".
-	if rawSim < minSimilarity {
+	// P1 relevance guard (EffectMem "verify applicability + guard constraints"):
+	// a known path must be HIGH-confidence, not merely above the base floor. A
+	// moderate match is a side-theme risk — the head must not present it as proven;
+	// route it to research (Exa bridge) to fetch+distill the relevant trajectory.
+	const highConfidence = 0.78
+	relevance := "low"
+	if rawSim >= highConfidence {
+		relevance = "high"
+	} else if rawSim >= minSimilarity {
+		relevance = "moderate"
+	}
+	if relevance != "high" {
+		reason := fmt.Sprintf("no proven trajectory in the mesh (raw sim %.3f < floor %.2f) — compute this step", rawSim, minSimilarity)
+		if relevance == "moderate" {
+			reason = fmt.Sprintf("moderate relevance (raw sim %.3f ≥ floor %.2f but < high-confidence %.2f) — side-theme risk; route to research (Exa) to fetch+distill the relevant trajectory, do NOT treat as a known path", rawSim, minSimilarity, highConfidence)
+		}
 		return map[string]interface{}{
-			"recommendation": "unknown_step",
-			"reason":         fmt.Sprintf("best candidate raw similarity %.3f below acceptance floor %.2f — compute this step", rawSim, minSimilarity),
-			"similarity":     rawSim,
-			"floor":          minSimilarity,
-			"moves":          moves, // candidates as context only; model decides
+			"recommendation":       "unknown_step",
+			"reason":               reason,
+			"similarity":           rawSim,
+			"relevance":            relevance,
+			"floor":                minSimilarity,
+			"high_confidence":      highConfidence,
+			"research_recommended": relevance == "moderate",
+			"moves":                moves, // candidates as context only; model decides
 		}, nil
 	}
 
@@ -161,6 +177,7 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 		"weight":         best.Weight,
 		"weighted_score": best.Similarity, // registry-reported = raw * weight
 		"floor":          minSimilarity,
+		"relevance":      "high", // P1 relevance guard: accepted known-path = high-confidence only
 		"accepted":       true,
 		"control_prefix": prefix, // insert into model state before generation
 		"moves":          moves,
