@@ -254,7 +254,7 @@ func (pm *ProjectMap) SearchText(query string, limit int) ([]SearchResult, error
 	q = `"` + q + `"`
 
 	rows, err := pm.db.Query(`
-		SELECT f.path, f.lang, f.size, snippet(fts, 2, '<b>', '</b>', '...', 32)
+		SELECT f.path, f.lang, f.size, snippet(fts, 1, '<b>', '</b>', '...', 32)
 		FROM fts
 		JOIN files f ON fts.rowid = f.id
 		WHERE fts MATCH ?
