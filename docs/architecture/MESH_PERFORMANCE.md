@@ -1,5 +1,16 @@
 # Mesh Performance & Scaling — Mimic v0.3
 
+> **Slot-count reconciliation (verified 2026-12-07).** The figures below describe the mesh state
+> measured when this document was written (Nov 18): ~149K slots. Those are *real* operational
+> measurements (bug-hunting / vulnerability discovery on k8s goroutines, Qwen inference) kept as a
+> historical record — not invented. Current verified reality on this machine:
+> **runtime mesh = 842,505 slots** (`200barsguy/data/mesh/slots.bin` MCSK + `text/`, confirmed by
+> C-core `query-slots` → «СВЕРКА: СОВПАЛ»); **Mimic repo commits 13,281** text-native slots
+> (12,077 nuclei security templates + 1,204 ai); **distillation pipeline = 13,611** weighted
+> patterns (`data/distilled/mesh_stats.json`, 2026-05-18). The 149K/1.9GB/150ms numbers were taken
+> at the 149K state; the current 842,505-slot state has **not** been separately benchmarked yet, so
+> latency/RAM figures below are historical, not current. Scaling targets (Phase 1–3) are plans.
+
 ## Current Bottlenecks
 
 ### 1. Brute-Force int8 Cosine (Local Mesh)
