@@ -648,3 +648,42 @@ hardware:
     slots: 0
     z_density: 0.0
     notes: container runtime, image layers
+
+owner-github:
+  # Discovered 2026-12-08 via public GitHub API: Mayveskii 42 public, mv-core 98 public,
+  # mv-ml 0 public (private/empty). Focused batch relevant to the speed/narrowing work;
+  # full pool + mirror/fork filtering = enrichment pipeline (proposed, see STATUS).
+  - repo: Mayveskii/colibri
+    status: pending
+    last_commit: ""
+    slots: 0
+    z_density: 0.0
+    notes: inference engine (colibri/qwen38) — MoE expert loading, Vulkan/CPU; target of the 20 tok/s narrowing work (docs/architecture/SPEED_BENCHMARKS.md)
+  - repo: Mayveskii/boundsafe
+    status: pending
+    last_commit: ""
+    slots: 0
+    z_density: 0.0
+    notes: owner original, C (language per GitHub API) — pending analysis
+  - repo: Mayveskii/race-invariant
+    status: pending
+    last_commit: ""
+    slots: 0
+    z_density: 0.0
+    notes: owner original, C (language per GitHub API) — pending analysis
+  - repo: Mayveskii/docpool
+    status: pending
+    last_commit: ""
+    slots: 0
+    z_density: 0.0
+    notes: owner original, Go (language per GitHub API) — pending analysis
+
+research-speed:
+  # Exa-validated speed practices (docs/architecture/SPEED_BENCHMARKS.md). Repo listed
+  # only where existence is confirmed; arxiv-only papers stay as citations, not repos.
+  - repo: microsoft/LLMLingua
+    status: pending
+    last_commit: ""
+    slots: 0
+    z_density: 0.0
+    notes: prompt compression (EMNLP'23, 2023.emnlp-main.825) — rtk/compression path; x5/x3 on GSM8K/BBH, reasoning preserved
