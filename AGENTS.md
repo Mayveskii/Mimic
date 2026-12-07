@@ -18,10 +18,16 @@ Mimic is a standalone MCP server with a C-core. It is an **optional tool** that 
 Mimic/
 ├── AGENTS.md              ← YOU ARE HERE. Entry point.
 ├── BRANCH-MAP.md          ← Branch topology, merge rules, per-branch scope
-├── specs/                 ← All documentation (numbered, ordered)
-│   ├── 00-SPEC-INDEX.md   ← Map of all docs + spec card schema
-│   ├── ...through 08-MODULES.md
-│   └── sources/*.md       ← 19 per-repo spec cards
+├── specs-v2/              ← Domain-based semantic spec (what Mimic IS / DOES)
+│   ├── STRUCTURE.md       ← How to read the specs (start here)
+│   ├── README.md          ← Entry point: what Mimic is, for whom, why
+│   ├── c-core/            ← C specs: OPCODE / OPPACKET / EXEC_CONTEXT / VALIDATION /
+│   │                        CONFLICT_MATRIX / ENERGY_COST / ROLLBACK (+ BUILD/ENV/MEM/RPC)
+│   ├── domains/           ← per-domain PROCESS / INVARIANTS / SOURCES / ARTIFACTS
+│   ├── invariants/        ← CONFLICT_RULES, META_INVARIANT
+│   ├── patterns/          ← atomic_commit, build_and_test, hotfix, safe_merge, …
+│   ├── artifacts/         ← ARTIFACT / FEEDBACK / SLOT schemas
+│   └── blueprints/        ← ARTIFACT / DOMAIN / INVARIANT templates
 ├── mimicrya/
 │   ├── behavior-sources.yaml  ← Mayveskii/* repos: which behaviors Mimic borrows
 │   └── repos-manifest.yaml    ← Production repos: distillation status
@@ -31,11 +37,17 @@ Mimic/
 │   ├── MESH_PERFORMANCE.md
 │   ├── ROADMAP_AUTONOMY.md
 │   └── ACTIONBYTES_SPEC.md
-├── core/                  ← C-core (ops.c, ops.h, exec_*.c, bmap/)
-│   ├── ops.h              ← 96 OpCodes
+├── core/                  ← C-core → libcore.a (ops.c/h + exec_*.c)
+│   ├── ops.h              ← OpCode enum + flags + safety (specs-v2/c-core/OPCODE_SPEC.md)
 │   ├── ops.c
+│   ├── embed_op.c         ← OP_EMBED_LOCAL (0xC5) + embed_batch_int8/cosine_scan_topk
 │   ├── mesh_op.c          ← OP_MESH_QUERY (0xC0)
-│   └── pattern_op.c       ← OP_EXECUTE_PATTERN (0xD0)
+│   ├── pattern_op.c       ← OP_EXECUTE_PATTERN (0xD0)
+│   ├── allstartz.c        ← OP_SUGARTHRILL (0xC6) slot memory (MCSK+BE)
+│   ├── radix_sort.c       ← OP_BRAINCOUNT (0xC7) sort + nudgefield bias
+│   ├── chargelogic.c      ← OP_CHARGELOGIC (0xC8) energy/KV/ring
+│   ├── verify_op.c        ← OP_VERIFY_STATE (0xC9) target-state judge
+│   └── journal_op.c       ← OP_JOURNAL_APPEND (0xCA) WAL + CRC
 ├── internal/
 │   ├── mcp/               ← MCP server (JSON-RPC, stdio/TCP)
 │   │   ├── mcp.go         ← Server, fast path routing
@@ -89,16 +101,16 @@ Mimic/
 
 ## Reading the Project (for any agent)
 
-1. Read specs/00-SPEC-INDEX.md — map of all documents, reading order
-2. Read specs/01-AGENTS.md — rules for agents working on Mimic
-3. Read specs/02-ARCHITECTURE.md — components, flows, boundaries
-4. Read specs/03-EXECUTION-SPACE.md — what agents can do, task types, dimensions
-5. Read specs/04-SCENARIOS.md — execution patterns with chains, invariants, costs
-6. Read specs/05-BEHAVIOR.md — formulas, invariants, phase transitions
-7. Read specs/06-SEMANTICS.md — every function: name | input | output | invariant | source
-8. Read specs/07-RESOURCES.md — complete resource map, OpPacket translation
-9. Read specs/08-MODULES.md — per-module documentation, connections, state
-10. Read specs/sources/*.md — per-repo spec cards: advantages → applications → control
+1. Read specs-v2/STRUCTURE.md — how to read the specs (domain-based semantics)
+2. Read specs-v2/README.md — what Mimic is, for whom, why
+3. Read specs-v2/c-core/OPCODE_SPEC.md — OpCode enum, flags, safety levels, error codes
+4. Read specs-v2/c-core/OPPACKET_SPEC.md — OpPacket layout, lifecycle, serialization
+5. Read specs-v2/c-core/VALIDATION_SPEC.md — ops_validate_chain, 11 validation steps
+6. Read specs-v2/c-core/CONFLICT_MATRIX_SPEC.md — conflict levels, population rules
+7. Read specs-v2/c-core/ENERGY_COST_SPEC.md — token/latency costs, budget formula
+8. Read specs-v2/domains/<domain>/ — PROCESS / INVARIANTS / SOURCES / ARTIFACTS per domain
+9. Read specs-v2/invariants/ + patterns/ — META_INVARIANT, CONFLICT_RULES, proven patterns
+10. Read specs-v2/artifacts/ + blueprints/ — SLOT/ARTIFACT schemas, templates
 11. Read docs/architecture/DEPLOYMENT.md — production deployment guide (Docker Compose, systemd, bootstrap)
 12. Read docs/architecture/MESH_PERFORMANCE.md — scaling plan, bottlenecks, HNSW migration
 13. Read docs/architecture/ROADMAP_AUTONOMY.md — from passive tool to autonomous agent (4 stages)
