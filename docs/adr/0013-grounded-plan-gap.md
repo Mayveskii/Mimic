@@ -38,8 +38,9 @@ invented numbers. Verified by live MCP test + the P1 relevance guard (moderate �
   requires each step to serialize via `PacketFromToolCall` (opcodes); mesh invariants
   are guidance, not opcodes. The plan is a skeleton; the model materializes executable
   steps when it acts.
-- **Auto-launch research on moderate relevance** — rejected (owner: "ради запуска");
-  search stays the model's agentic call (`model_decides`).
+- **Auto-launch research on moderate relevance** — rejected (owner: nothing may be
+  launched merely "for the sake of launching"); search stays the model's agentic call
+  (`model_decides`).
 
 ## Consilium
 Not used. Design validated by Exa research through Mimic (EffectMem verify+guard,
