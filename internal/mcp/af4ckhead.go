@@ -145,19 +145,19 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 		relevance = "moderate"
 	}
 	if relevance != "high" {
-		reason := fmt.Sprintf("no proven trajectory in the mesh (raw sim %.3f < floor %.2f) — compute this step", rawSim, minSimilarity)
+		reason := fmt.Sprintf("no proven trajectory in the mesh (raw sim %.3f < floor %.2f) — the model computes this step, or requests research if it genuinely needs it", rawSim, minSimilarity)
 		if relevance == "moderate" {
-			reason = fmt.Sprintf("moderate relevance (raw sim %.3f ≥ floor %.2f but < high-confidence %.2f) — side-theme risk; route to research (Exa) to fetch+distill the relevant trajectory, do NOT treat as a known path", rawSim, minSimilarity, highConfidence)
+			reason = fmt.Sprintf("moderate relevance (raw sim %.3f ≥ floor %.2f, < high-confidence %.2f) — applicability UNVERIFIED, not a confident known path. The MODEL decides: use as context, verify applicability, or request research. The head does NOT auto-launch research (no pointless Exa calls).", rawSim, minSimilarity, highConfidence)
 		}
 		return map[string]interface{}{
-			"recommendation":       "unknown_step",
-			"reason":               reason,
-			"similarity":           rawSim,
-			"relevance":            relevance,
-			"floor":                minSimilarity,
-			"high_confidence":      highConfidence,
-			"research_recommended": relevance == "moderate",
-			"moves":                moves, // candidates as context only; model decides
+			"recommendation":  "unknown_step",
+			"reason":          reason,
+			"similarity":      rawSim,
+			"relevance":       relevance,
+			"floor":           minSimilarity,
+			"high_confidence": highConfidence,
+			"model_decides":   true, // search/verify is the model's agentic call, not auto-launched by the head
+			"moves":           moves,
 		}, nil
 	}
 
