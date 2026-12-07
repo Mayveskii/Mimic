@@ -91,16 +91,16 @@ static void embed_base64(const int8_t v[EMBED_DIM], char* out, size_t cap) {
 }
 
 /* ============================================================================
- * Batch + scan (память и тяжёлые циклы — C)
+ * Batch + scan (memory and heavy loops — C)
  *
- * slots_layout: единый mmap-регион. Каждый слот: 384 байта вектора int8,
- * затем 4 байта offset и 4 байта len (текст сразу после всех слотов).
+ * slots_layout: a single mmap region. Each slot: 384 bytes of int8 vector,
+ * then 4 bytes offset and 4 bytes len (text sits right after all slots).
  *   [ vec0(384) | off0(4) | len0(4) ] [ vec1 ... ] ... [ texts... ]
  * stride = EMBED_DIM + 8.
  *
- * embed_batch_int8: N текстов (разделитель '\n' внутри входного буфера,
- * длины в lens[n]) → N векторов в out[n*EMBED_DIM] одним проходом, без
- * отдельных вызовов и без аллокаций в цикле.
+ * embed_batch_int8: N texts (separator '\n' inside the input buffer,
+ * lengths in lens[n]) -> N vectors into out[n*EMBED_DIM] in one pass, with
+ * no separate calls and no allocations inside the loop.
  * ============================================================================ */
 
 #define SLOT_STRIDE (EMBED_DIM + 16) /* 400: vec384 + off4 + len4 + weight8 */
@@ -109,7 +109,7 @@ void embed_batch_int8(const char* bufs[], const size_t lens[], int n,
                       int8_t* out) {
     for (int k = 0; k < n; k++) {
         int32_t acc[EMBED_DIM] = {0};
-        /* локальная копия chunk (без strcpy-ов в цикле, граница известна) */
+        /* local copy of the chunk (no strcpy inside the loop; the bound is known) */
         size_t len = lens[k];
         const char* t = bufs[k];
         char word[256]; size_t nw = 0;
@@ -144,10 +144,11 @@ void embed_batch_int8(const char* bufs[], const size_t lens[], int n,
     }
 }
 
-/* cosine_scan_topk: один линейный проход по mmap-массиву слотов (SIMD по int8).
- * Слот: vec384 | off4 | len4 | weight8(float64, big-endian). Ранжирование идёт
- * по взвешенному косинусу sim*weight (успешные слоты с большим весом поднимаются),
- * результат — индексы top-K и взвешенный скор. Без аллокаций в цикле. */
+/* cosine_scan_topk: one linear pass over the mmap slot array (SIMD over int8).
+ * Slot: vec384 | off4 | len4 | weight8 (float64, big-endian). Ranking is by the
+ * weighted cosine sim*weight (successful slots with a larger weight rise to the
+ * top); the result is the top-K indices and the weighted score. No allocations
+ * inside the loop. */
 static double read_weight_be(const uint8_t* p) {
     uint64_t bits = 0;
     for (int i = 0; i < 8; i++) bits = (bits << 8) | p[i];
@@ -157,7 +158,7 @@ static double read_weight_be(const uint8_t* p) {
 
 void cosine_scan_topk(const int8_t* slots, int n, const int8_t* query,
                       int topk, int32_t* out_idx, double* out_score) {
-    /* простой инкрементальный top-K по взвешенному косинусу (без аллокаций) */
+    /* simple incremental top-K by weighted cosine (no allocations) */
     int32_t idxs[64]; double sc[64];
     int k = (topk > 64) ? 64 : topk;
     for (int i = 0; i < k; i++) { idxs[i] = -1; sc[i] = -1.0; }

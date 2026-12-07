@@ -2,8 +2,9 @@ package mcp
 
 import "strings"
 
-// ToolSchema определяет JSON Schema для инструмента, совместимый с OpenAI function calling
-// и MCP spec. Это решает проблему: модель не знает какие параметры нужны.
+// ToolSchema defines a tool's JSON Schema, compatible with OpenAI function
+// calling and the MCP spec. This solves the problem: the model does not know
+// which parameters a tool needs.
 type ToolSchema struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
@@ -11,8 +12,8 @@ type ToolSchema struct {
 	Group       string                 `json:"group,omitempty"`
 }
 
-// DefaultSchemas содержит схемы для всех реализованных инструментов.
-// Генерировано из анализа core/ops.c аргументов.
+// DefaultSchemas holds the schemas for all implemented tools.
+// Generated from analysis of the core/ops.c arguments.
 var DefaultSchemas = []ToolSchema{
 	// System Operations
 	{
@@ -1390,7 +1391,7 @@ var DefaultSchemas = []ToolSchema{
 	},
 }
 
-// SchemaMap быстрый lookup по имени инструмента
+// SchemaMap is a fast lookup by tool name.
 var SchemaMap map[string]ToolSchema
 
 func init() {

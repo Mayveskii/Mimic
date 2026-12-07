@@ -1,19 +1,19 @@
-// Package main: domain-sync — команда Mimic для ведения sources домена.
+// Package main: domain-sync — the Mimic command for maintaining domain sources.
 //
-// Возможности (всё через gh api, без чтения токенов — полагается на gh-сессию
-// пользователя, от имени которого запущен):
+// Capabilities (all via gh api, without reading tokens — it relies on the gh
+// session of the user it is launched as):
 //
-//	--build-links --users "Mayveskii" --orgs "mv-core" --repos-file <f> \
+//	--cmd build-links --users "Mayveskii" --orgs "mv-core" --repos-file <f> \
 //	    --out data/sources/LINKS.md
-//	  Строит полный реестр рабочих ссылок по доменам (mayveskii/mv-core/arxiv)
-//	  для Mimic. Формат строки: domain<TAB>owner/name<TAB>https://github.com/...
+//	  Builds the full registry of working links by domain (mayveskii/mv-core/arxiv)
+//	  for Mimic. Line format: domain<TAB>owner/name<TAB>https://github.com/...
 //
-//	--fetch-archives --list <f> --out data/sources --jobs 8
-//	  Качает архивы (gh api repos/<repo>/tarball/<branch>) в data/sources как
-//	  файлы <repo>.tar.gz — релевантные репо из проверенных доменов, поверх
-//	  того что есть, без распаковки (данные = архивы, работа по указателю).
+//	--cmd fetch-archives --list <f> --out data/sources --jobs 8
+//	  Downloads archives (gh api repos/<repo>/tarball/<branch>) into data/sources
+//	  as <repo>.tar.gz files — relevant repos from verified domains, layered over
+//	  what is already there, without unpacking (data = archives, work by reference).
 //
-// Тик обновления — ручной повторный запуск команды.
+// Update tick — a manual re-run of the command.
 package main
 
 import (
@@ -70,7 +70,7 @@ func main() {
 	}
 }
 
-// ghAPI выполняет gh api с пагинацией и jq, возвращает строки stdout.
+// ghAPI runs gh api with pagination and jq, returning the stdout lines.
 func ghAPI(args ...string) ([]string, error) {
 	cmd := exec.Command("gh", args...)
 	cmd.Stderr = os.Stderr
@@ -88,7 +88,7 @@ func ghAPI(args ...string) ([]string, error) {
 	return lines, nil
 }
 
-// buildLinks собирает полный реестр ссылок по доменам.
+// buildLinks collects the full registry of links by domain.
 func buildLinks(users, orgs, reposFile, outPath string) error {
 	type entry struct{ domain, repo, url string }
 	var entries []entry
@@ -143,9 +143,9 @@ func buildLinks(users, orgs, reposFile, outPath string) error {
 	})
 
 	var b strings.Builder
-	b.WriteString("# Mimic domain sources — рабочие ссылки по доменам (полный реестр)\n")
-	b.WriteString("# Домен: AI research, вычислительная наука, процессорное время.\n")
-	b.WriteString("# Формат: domain<TAB>owner/name<TAB>url\n\n")
+	b.WriteString("# Mimic domain sources — working links by domain (full registry)\n")
+	b.WriteString("# Domains: AI research, computational science, processor time.\n")
+	b.WriteString("# Format: domain<TAB>owner/name<TAB>url\n\n")
 	seen := map[string]bool{}
 	for _, e := range entries {
 		if seen[e.domain+"\t"+e.repo] {
@@ -160,7 +160,7 @@ func buildLinks(users, orgs, reposFile, outPath string) error {
 	return os.WriteFile(outPath, []byte(b.String()), 0644)
 }
 
-// fetchArchives качает tar-архивы репо параллельно в out (без распаковки).
+// fetchArchives downloads repo tar-archives in parallel into out (without unpacking).
 func fetchArchives(repos []string, outDir string, jobs int) error {
 	if err := os.MkdirAll(outDir, 0755); err != nil {
 		return err
@@ -186,7 +186,7 @@ func fetchArchives(repos []string, outDir string, jobs int) error {
 				mu.Lock()
 				ok++
 				mu.Unlock()
-				return // уже есть — не качаем заново
+				return // already present — don't re-download
 			}
 			if err := ghDownload(repo, branch, dest); err != nil {
 				mu.Lock()
@@ -206,7 +206,7 @@ func fetchArchives(repos []string, outDir string, jobs int) error {
 	return nil
 }
 
-// defaultBranch узнаёт ветку через gh api repos/{repo}.
+// defaultBranch learns the branch via gh api repos/{repo}.
 func defaultBranch(repo string) string {
 	out, err := ghAPI("api", "repos/"+repo, "--jq", ".default_branch")
 	if err != nil || len(out) == 0 {
@@ -215,7 +215,7 @@ func defaultBranch(repo string) string {
 	return out[0]
 }
 
-// ghDownload качает tarball через gh api в dest.
+// ghDownload downloads the tarball via gh api into dest.
 func ghDownload(repo, branch, dest string) error {
 	tmp := dest + ".tmp"
 	cmd := exec.Command("gh", "api", "repos/"+repo+"/tarball/"+branch)
