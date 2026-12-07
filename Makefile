@@ -47,7 +47,7 @@ test: build
 
 lint:
 	$(GO) vet ./...
-	gofmt -l . | grep -q . && exit 1 || true
+	@go list -f '{{.Dir}}' ./... 2>/dev/null | xargs -r gofmt -l 2>/dev/null | grep -q . && exit 1 || true
 
 # ============================================================================
 # Semantics check

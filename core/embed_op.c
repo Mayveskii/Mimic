@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <ctype.h>
+#include <math.h>
 
 /* ============================================================================
  * Local Deterministic Embedding (OP_EMBED_LOCAL = 0xC5)
@@ -87,6 +88,103 @@ static void embed_base64(const int8_t v[EMBED_DIM], char* out, size_t cap) {
         out[o++] = (i + 2 < EMBED_DIM) ? b64[b2 & 0x3F] : '=';
     }
     out[o] = '\0';
+}
+
+/* ============================================================================
+ * Batch + scan (память и тяжёлые циклы — C)
+ *
+ * slots_layout: единый mmap-регион. Каждый слот: 384 байта вектора int8,
+ * затем 4 байта offset и 4 байта len (текст сразу после всех слотов).
+ *   [ vec0(384) | off0(4) | len0(4) ] [ vec1 ... ] ... [ texts... ]
+ * stride = EMBED_DIM + 8.
+ *
+ * embed_batch_int8: N текстов (разделитель '\n' внутри входного буфера,
+ * длины в lens[n]) → N векторов в out[n*EMBED_DIM] одним проходом, без
+ * отдельных вызовов и без аллокаций в цикле.
+ * ============================================================================ */
+
+#define SLOT_STRIDE (EMBED_DIM + 16) /* 400: vec384 + off4 + len4 + weight8 */
+
+void embed_batch_int8(const char* bufs[], const size_t lens[], int n,
+                      int8_t* out) {
+    for (int k = 0; k < n; k++) {
+        int32_t acc[EMBED_DIM] = {0};
+        /* локальная копия chunk (без strcpy-ов в цикле, граница известна) */
+        size_t len = lens[k];
+        const char* t = bufs[k];
+        char word[256]; size_t nw = 0;
+        for (size_t i = 0; i <= len; i++) {
+            char c = (i < len) ? t[i] : '\0';
+            int is_alnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                           (c >= '0' && c <= '9') || c == '_';
+            if (is_alnum) {
+                if (nw < sizeof(word)-1) word[nw++] = (char)tolower((unsigned char)c);
+                continue;
+            }
+            if (nw > 0) {
+                word[nw] = '\0';
+                embed_vote(acc, "w:", 2);
+                embed_vote(acc, word, nw);
+                for (size_t gn = 2; gn <= 4 && gn <= nw; gn++)
+                    for (size_t s = 0; s + gn <= nw; s++) {
+                        char gram[8]; memcpy(gram, word+s, gn);
+                        embed_vote(acc, gram, gn);
+                    }
+                nw = 0;
+            }
+            if (c == '\0') break;
+        }
+        int8_t* v = out + (size_t)k * EMBED_DIM;
+        for (int i = 0; i < EMBED_DIM; i++) {
+            int32_t x = acc[i];
+            if (x > EMBED_VOTE_SCALE) x = EMBED_VOTE_SCALE;
+            if (x < -EMBED_VOTE_SCALE) x = -EMBED_VOTE_SCALE;
+            v[i] = (int8_t)x;
+        }
+    }
+}
+
+/* cosine_scan_topk: один линейный проход по mmap-массиву слотов (SIMD по int8).
+ * Слот: vec384 | off4 | len4 | weight8(float64, big-endian). Ранжирование идёт
+ * по взвешенному косинусу sim*weight (успешные слоты с большим весом поднимаются),
+ * результат — индексы top-K и взвешенный скор. Без аллокаций в цикле. */
+static double read_weight_be(const uint8_t* p) {
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; i++) bits = (bits << 8) | p[i];
+    double w; memcpy(&w, &bits, sizeof w);
+    return w;
+}
+
+void cosine_scan_topk(const int8_t* slots, int n, const int8_t* query,
+                      int topk, int32_t* out_idx, double* out_score) {
+    /* простой инкрементальный top-K по взвешенному косинусу (без аллокаций) */
+    int32_t idxs[64]; double sc[64];
+    int k = (topk > 64) ? 64 : topk;
+    for (int i = 0; i < k; i++) { idxs[i] = -1; sc[i] = -1.0; }
+    for (int s = 0; s < n; s++) {
+        const int8_t* v = slots + (size_t)s * SLOT_STRIDE;
+        const uint8_t* wb = (const uint8_t*)v + EMBED_DIM + 8;
+        double w = read_weight_be(wb);
+        if (w <= 0) w = 1.0;
+        int64_t dot = 0, na = 0, nb = 0;
+        for (int i = 0; i < EMBED_DIM; i++) {
+            int64_t a = v[i], b = query[i];
+            dot += a*b; na += a*a; nb += b*b;
+        }
+        double sim = 0;
+        if (na && nb) {
+            double d = (double)dot / (sqrt((double)na) * sqrt((double)nb));
+            sim = d;
+        }
+        double wsim = sim * w;
+        int pos = k - 1;
+        while (pos >= 0 && sc[pos] < wsim) {
+            if (pos < k-1) { sc[pos+1] = sc[pos]; idxs[pos+1] = idxs[pos]; }
+            pos--;
+        }
+        if (pos+1 < k) { sc[pos+1] = wsim; idxs[pos+1] = s; }
+    }
+    for (int i = 0; i < k; i++) { out_idx[i] = idxs[i]; out_score[i] = sc[i]; }
 }
 
 /* Executor: reads arg "text", writes {"dim":384,"embedding":"<base64>"}. */

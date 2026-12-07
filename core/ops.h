@@ -180,6 +180,13 @@ typedef enum {
     OP_MESH_LOAD    = 0xC4,  /* Load blob from git object DB by SHA */
     OP_EMBED_LOCAL  = 0xC5,  /* Deterministic in-memory int8[384] embedder */
 
+    /* Mimic C-core expansion (owner design 2026-12-06; 0xC6-0xCA free after EMBED_LOCAL) */
+    OP_SUGARTHRILL    = 0xC6,  /* allstartz memory: slot scan -> BrainCandidate[] (X,Y) */
+    OP_BRAINCOUNT     = 0xC7,  /* radix-sort candidates + build sparse int8 nudge field */
+    OP_CHARGELOGIC    = 0xC8,  /* energy / KV-anchor / ring-history regulator */
+    OP_VERIFY_STATE   = 0xC9,  /* target-state judge (gates momentum + experience write) */
+    OP_JOURNAL_APPEND = 0xCA,  /* append-only WAL record (asz_hot.wal) */
+
     /* Pattern Execution (0xD0-0xDF) */
     OP_EXECUTE_PATTERN = 0xD0,
 
@@ -318,6 +325,19 @@ int ops_mmap_free(void* ptr, size_t size);
 int ops_mmap_sync(void* ptr, size_t size);
 
 /* ============================================================================
+ * Embed batch + cosine scan (memory & heavy loops — C)
+ * ============================================================================ */
+#define EMBED_LOCAL_DIM 384
+#define EMBED_SLOT_STRIDE (EMBED_LOCAL_DIM + 16) /* 400 bytes per slot: vec384+off4+len4+weight8 */
+
+/* N texts (len known) -> N int8[384] vectors into out, single pass. */
+void embed_batch_int8(const char* bufs[], const size_t lens[], int n, int8_t* out);
+/* Linear SIMD pass over the mmap'd slot array; top-K indices and weighted cosine
+ * scores into pre-sized out_idx/out_score. */
+void cosine_scan_topk(const int8_t* slots, int n, const int8_t* query,
+                      int topk, int32_t* out_idx, double* out_score);
+
+/* ============================================================================
  * Time
  * ============================================================================ */
 uint64_t ops_get_time_ns(void);
@@ -333,6 +353,8 @@ void ops_best_effort_cleanup(OpPacketEx* packet, ExecContext* ctx);
  * State
  * ============================================================================ */
 uint64_t ops_compute_state_hash(ExecContext* ctx);
+void ops_measure_accumulate(OpCode op, uint64_t ns);
+void ops_measure_snapshot(OpCode op, uint64_t* total_ns, uint64_t* count, uint64_t* max_ns);
 
 /* ============================================================================
  * Permission
@@ -346,5 +368,189 @@ int exec_execute_pattern(OpPacketEx* packet);
 
 /* Local deterministic embedder */
 int exec_embed_local(OpPacketEx* packet);
+
+/* ============================================================================
+ * Mimic C-core expansion — owner design (2026-12-06).
+ * Names by meaning: sugarthrill, braincount, nudgefield, prefixglide,
+ * sparkcharge, decaypulse, thermogate, allstartz_mount, starweight.
+ * Philosophy: soft guidance ("help, not restrict") — bounded int8 logit-bias
+ * "gravity"; the model keeps its reasoning loop. All structs cache-line (64B)
+ * aligned; sizes pinned by _Static_assert below.
+ * ============================================================================ */
+
+/* --- slots.bin memory format (verified vs cmd/query-slots + hexdump) --- */
+#define MIMIC_SLOT_VEC_DIM  384
+#define MIMIC_SLOT_STRIDE   400            /* vec384 | off4 | len4 | weight8 */
+#define MIMIC_SLOT_OFF_POS  384            /* u32 big-endian: text-pool offset */
+#define MIMIC_SLOT_LEN_POS  388            /* u32 big-endian: text length */
+#define MIMIC_SLOT_WGT_POS  392            /* f64 big-endian: weight (Y value) */
+#define MIMIC_HEADER_LEN    24             /* "MCSK" | u32 ver | u64be n | u64be text_start */
+#define MIMIC_MAGIC         0x4D43534Bu    /* 'M','C','S','K' */
+
+/* --- Candidate evaluated by radix sort + bias builder (64 B / 1 cache line) --- */
+typedef struct __attribute__((aligned(64))) {
+    uint64_t sort_key;     /* composite radix key: priority | score | tie-break */
+    int32_t  token_id;     /* vocabulary token id for bias (-1 = unmapped slot) */
+    int32_t  slot_idx;     /* source slot in slots.bin (-1 if runtime candidate) */
+    float    raw_score;    /* weighted cosine similarity (sim*weight) */
+    float    sugar_boost;  /* learned reinforcement delta ("sugar") */
+    int8_t   bias_int8;    /* base soft logit bias, clamped [-127,127] */
+    uint8_t  flags;        /* 1=ANCHOR 2=VERIFIED 4=DECAYING */
+    uint8_t  _pad[38];
+} BrainCandidate;
+
+/* --- Radix key descriptor for multi-pass LSD sort (64 B) --- */
+typedef struct __attribute__((aligned(64))) {
+    uint64_t key;
+    uint32_t payload_idx;
+    uint32_t tag;
+    uint8_t  _pad[48];
+} MimicRadixKey;
+
+/* --- Read-only view of the active sparse int8 logit-bias field (64 B) --- */
+typedef struct __attribute__((aligned(64))) {
+    int8_t*  bias_table;    /* [vocab_size] dense bias (0 = no bias) */
+    int32_t* active_tokens; /* ids of non-zero-biased tokens (dirty list) */
+    uint32_t active_count;
+    uint32_t vocab_size;
+    float    gravity_scale;
+    uint32_t epoch;         /* monotonic rebuild counter */
+    uint8_t  _pad[32];
+} NudgeFieldView;
+
+/* --- Per-slot metadata over SLOT_STRIDE=400 (64 B) --- */
+typedef struct __attribute__((aligned(64))) {
+    uint32_t slot_id;
+    uint32_t data_offset;   /* text-pool offset */
+    uint32_t data_len;
+    float    star_weight;   /* persistent utility weight */
+    float    sugar_acc;     /* accumulated positive feedback */
+    uint32_t hit_count;
+    uint32_t last_epoch;
+    uint8_t  _pad[36];
+} MimicAszNode;
+
+/* --- Session energy / KV anchor / ring momentum (128 B / 2 cache lines) --- */
+typedef struct __attribute__((aligned(64))) {
+    float    charge_level;     /* activation energy [0,1] */
+    float    thermal_temp;     /* virtual temperature gate [0,1] */
+    float    decay_rate;       /* per-step exponential decay */
+    uint32_t kv_anchor_pos;    /* protected KV prefix boundary */
+    uint32_t prefix_lock_len;  /* locked prefix token count */
+    uint32_t step_counter;
+    uint32_t ring_head;        /* write cursor in ring_history[16] */
+    uint32_t ring_history[16]; /* recent tokens (loop / momentum detection) */
+    float    momentum;         /* directional confidence momentum */
+    uint8_t  gate_open;        /* 1 = allow soft bias, 0 = bypass (pure model) */
+    uint8_t  _pad[31];
+} ChargeSessionState;
+
+/* --- Verification request/result (64 B) --- */
+typedef struct __attribute__((aligned(64))) {
+    int32_t  emitted_token;    /* token chosen by sampler */
+    int32_t  expected_token;   /* nudged top-1 (-1 none) */
+    int32_t  matched_slot_idx; /* slot that produced the match (-1 none) */
+    float    model_logprob;    /* confidence [0,1] */
+    float    reward_delta;     /* sugar delta for starweight() */
+    uint32_t verdict;          /* MimicVerifyVerdict */
+    uint32_t step_id;
+    uint8_t  _pad[36];
+} MimicVerifyPacket;
+
+enum MimicVerifyVerdict {
+    MIMIC_VERDICT_REJECT   = 0,
+    MIMIC_VERDICT_SOFT_HIT = 1,
+    MIMIC_VERDICT_EXACT    = 2
+};
+
+/* --- Fixed-size binary WAL record for asz_hot.wal (64 B, crash-safe) --- */
+#define MIMIC_WAL_MAGIC    0x4C41574Du   /* "MWAL" */
+#define MIMIC_WAL_VERSION  1u
+#define MIMIC_WAL_REC_LEN  64
+enum MimicWalRecordType {
+    MIMIC_WAL_SUGAR_DELTA = 1,
+    MIMIC_WAL_NEW_PATTERN = 2,
+    MIMIC_WAL_VERIFY_HIT  = 3
+};
+typedef struct __attribute__((aligned(64))) {
+    uint32_t magic;         /* MIMIC_WAL_MAGIC */
+    uint16_t version;       /* MIMIC_WAL_VERSION */
+    uint16_t record_type;   /* MimicWalRecordType */
+    uint32_t crc32;         /* IEEE CRC32 over bytes [12..63] */
+    uint32_t reserved;      /* explicit pad -> deterministic CRC (no holes) */
+    uint64_t timestamp_us;
+    int32_t  slot_idx;      /* target slot (-1 = new candidate) */
+    int32_t  token_id;      /* verified token id */
+    uint32_t context_hash;  /* FNV-1a of preceding token window */
+    float    sugar_delta;
+    float    confidence;
+    uint32_t step_id;
+    uint8_t  _pad[16];
+} MimicWalRecord;
+
+/* --- Mounted view over slots.bin (64 B) --- */
+typedef struct __attribute__((aligned(64))) {
+    const uint8_t* slots_base;    /* mapped slots.bin (header at offset 0) */
+    float*         runtime_sugar; /* optional per-slot sugar [slot_count], NULL=RO */
+    uint64_t       text_start;    /* text-pool offset (header u64be @16) */
+    size_t         file_bytes;    /* total mapped bytes */
+    uint32_t       slot_count;    /* n slots (header u64be @8) */
+    uint32_t       mount_epoch;
+    uint8_t        flags;         /* 1 = writable sugar */
+    uint8_t        _pad[23];
+} AllstartzMount;
+
+/* Cache-line size pins (compile-time) */
+_Static_assert(sizeof(BrainCandidate)     == 64,  "BrainCandidate must be 64B");
+_Static_assert(sizeof(MimicRadixKey)      == 64,  "MimicRadixKey must be 64B");
+_Static_assert(sizeof(NudgeFieldView)     == 64,  "NudgeFieldView must be 64B");
+_Static_assert(sizeof(MimicAszNode)       == 64,  "MimicAszNode must be 64B");
+_Static_assert(sizeof(ChargeSessionState) == 128, "ChargeSessionState must be 128B");
+_Static_assert(sizeof(MimicVerifyPacket)  == 64,  "MimicVerifyPacket must be 64B");
+_Static_assert(sizeof(MimicWalRecord)     == 64,  "MimicWalRecord must be 64B");
+_Static_assert(sizeof(AllstartzMount)     == 64,  "AllstartzMount must be 64B");
+
+/* --- radix_sort.c API --- */
+int braincount(BrainCandidate* candidates, size_t count, BrainCandidate* scratch);
+int nudgefield(const BrainCandidate* sorted, size_t count, NudgeFieldView* view,
+               float gravity_scale, int8_t max_abs_bias);
+int prefixglide(NudgeFieldView* view, const uint32_t* recent_tokens,
+                size_t recent_len, float glide_decay);
+int exec_braincount(OpPacketEx* packet);
+
+/* --- allstartz.c API --- */
+int allstartz_mount(AllstartzMount* mnt, const void* slots_buf, size_t byte_len,
+                    float* runtime_sugar);
+int sugarthrill(const AllstartzMount* mnt, const int8_t* query_vec384,
+                BrainCandidate* out_candidates, size_t max_candidates,
+                size_t* out_count, float min_cosine);
+int starweight(AllstartzMount* mnt, uint32_t slot_idx, float reward_delta,
+                float* out_new_weight);
+int exec_sugarthrill(OpPacketEx* packet);
+
+/* --- chargelogic.c API --- */
+void  chargelogic_init(ChargeSessionState* st, float decay_rate, float thermal_temp);
+int   sparkcharge(ChargeSessionState* st, float match_score, uint32_t token_id,
+                  uint32_t kv_pos, int lock_prefix);
+int   decaypulse(ChargeSessionState* st, uint32_t emitted_token);
+float thermogate(ChargeSessionState* st, float entropy_hint);
+int   exec_chargelogic(OpPacketEx* packet);
+
+/* --- verify_op.c API --- */
+int mimic_verify_state(MimicVerifyPacket* vpkt, const NudgeFieldView* view,
+                       AllstartzMount* mnt);
+int exec_verify_state(OpPacketEx* packet);
+
+/* --- journal_op.c API --- */
+typedef struct {
+    int      fd;
+    uint64_t records_written;
+    uint64_t bytes_written;
+} MimicJournal;
+int  mimic_journal_open(MimicJournal* j, const char* wal_path);
+int  mimic_journal_append(MimicJournal* j, const MimicWalRecord* rec);
+int  mimic_journal_flush(MimicJournal* j);
+void mimic_journal_close(MimicJournal* j);
+int  exec_journal_append(OpPacketEx* packet);
 
 #endif /* MIMIC_OPS_H */

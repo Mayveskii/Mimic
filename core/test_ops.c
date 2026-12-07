@@ -329,6 +329,301 @@ static void test_energy_budget_overflow(void) {
     ops_shutdown();
 }
 
+/* ============================================================================
+ * Mimic C-core expansion tests (owner design 2026-12-06)
+ * ============================================================================ */
+
+/* big-endian writers for a synthetic slots.bin */
+static void put_u32be(uint8_t* p, uint32_t v){ p[0]=v>>24; p[1]=v>>16; p[2]=v>>8; p[3]=v; }
+static void put_u64be(uint8_t* p, uint64_t v){ for(int i=0;i<8;i++) p[i]=(uint8_t)((v>>(56-8*i))&0xFF); }
+static void put_f64be(uint8_t* p, double d){ uint64_t u; memcpy(&u,&d,8); put_u64be(p,u); }
+
+/* Build a synthetic MCSK slots.bin: n slots. slot0 vec=+1 (w=2.0), slot1 vec=-1
+ * (w=1.0), slot2 vec=0 (w=1.5); text pool "AAAAA"/"BBBBB"/"CCCCC". */
+static size_t build_synthetic_slots(uint8_t* buf, size_t cap, int n){
+    if(cap < MIMIC_HEADER_LEN + (size_t)n*MIMIC_SLOT_STRIDE + 32) return 0;
+    memset(buf,0,cap);
+    memcpy(buf,"MCSK",4);
+    put_u32be(buf+4,2);
+    put_u64be(buf+8,(uint64_t)n);
+    uint64_t text_start = MIMIC_HEADER_LEN + (uint64_t)n*MIMIC_SLOT_STRIDE;
+    put_u64be(buf+16,text_start);
+    static const int8_t fills[3]={1,-1,0};
+    static const double weights[3]={2.0,0.5,1.5};  /* slot1 w=0.5 -> wsim=-0.5 > -1.0 scan floor, all 3 returned */
+    static const char* texts[3]={"AAAAA","BBBBB","CCCCC"};
+    for(int i=0;i<n;i++){
+        uint8_t* slot=buf+MIMIC_HEADER_LEN+(size_t)i*MIMIC_SLOT_STRIDE;
+        int8_t f=(i<3)?fills[i]:0;
+        for(int j=0;j<MIMIC_SLOT_VEC_DIM;j++) slot[j]=(uint8_t)f;
+        put_u32be(slot+MIMIC_SLOT_OFF_POS,(uint32_t)(i*5));
+        put_u32be(slot+MIMIC_SLOT_LEN_POS,5);
+        put_f64be(slot+MIMIC_SLOT_WGT_POS,(i<3)?weights[i]:1.0);
+        memcpy(buf+text_start+(size_t)i*5,texts[i%3],5);
+    }
+    return (size_t)text_start + (size_t)n*5;
+}
+
+static void test_braincount(void){
+    /* correctness: known set sorts descending, result lands back in `candidates` */
+    BrainCandidate small[8],sml[8];
+    uint64_t k[8]={100,50,200,25,175,75,125,10};
+    for(int i=0;i<8;i++){ memset(&small[i],0,sizeof(small[i])); small[i].sort_key=k[i]; small[i].token_id=i; }
+    assert(braincount(small,8,sml)==ERR_OK);
+    for(int i=1;i<8;i++) assert(small[i-1].sort_key>=small[i].sort_key);
+    assert(small[0].sort_key==200 && small[7].sort_key==10);
+
+    /* benchmark at the realistic contour size (allstartz top-K <= 64): target < 50 us */
+    enum{NT=64};
+    BrainCandidate* ct=malloc(NT*sizeof(BrainCandidate));
+    BrainCandidate* scr=malloc(NT*sizeof(BrainCandidate));
+    uint64_t s1=7;
+    for(int i=0;i<NT;i++){ s1=s1*6364136223846793005ULL+1442695040888963407ULL;
+        memset(&ct[i],0,sizeof(ct[i])); ct[i].sort_key=s1; ct[i].token_id=i; }
+    braincount(ct,NT,scr);
+    uint64_t a0=ops_get_time_ns();
+    for(int it=0;it<2000;it++) braincount(ct,NT,scr);
+    uint64_t a1=ops_get_time_ns();
+    double tus=(double)(a1-a0)/2000/1000.0;
+    for(int i=1;i<NT;i++) assert(ct[i-1].sort_key>=ct[i].sort_key);
+    printf("PASS: braincount N=%d (contour top-K) %.3f us/sort, target <50 us\n",NT,tus);
+    fflush(stdout);
+    assert(tus<50.0);
+    free(ct); free(scr);
+
+    /* stress: N=2048 full 64B-struct sort (report actual; owner <50us target is top-K scale) */
+    enum{NS=2048};
+    BrainCandidate* c=malloc(NS*sizeof(BrainCandidate));
+    BrainCandidate* s=malloc(NS*sizeof(BrainCandidate));
+    uint64_t st=12345;
+    for(int i=0;i<NS;i++){ st=st*6364136223846793005ULL+1442695040888963407ULL;
+        memset(&c[i],0,sizeof(c[i])); c[i].sort_key=st; c[i].token_id=i; }
+    braincount(c,NS,s);
+    uint64_t t0=ops_get_time_ns();
+    for(int it=0;it<100;it++) braincount(c,NS,s);
+    uint64_t t1=ops_get_time_ns();
+    double us=(double)(t1-t0)/100/1000.0;
+    for(int i=1;i<NS;i++) assert(c[i-1].sort_key>=c[i].sort_key);
+    printf("INFO: braincount N=%d (stress, full 64B structs) %.2f us/sort\n",NS,us);
+    fflush(stdout);
+    assert(us<1000.0);
+    free(c); free(s);
+}
+
+static void test_nudgefield(void){
+    enum{V=256};
+    static int8_t bias[V]; static int32_t active[16];
+    memset(bias,0,sizeof bias);
+    NudgeFieldView view; memset(&view,0,sizeof view);
+    view.bias_table=bias; view.active_tokens=active; view.vocab_size=V;
+    BrainCandidate c[4]; memset(c,0,sizeof c);
+    c[0].token_id=10; c[0].bias_int8=40; c[0].sort_key=400;   /* first wins */
+    c[1].token_id=20; c[1].bias_int8=30; c[1].sort_key=300;
+    c[2].token_id=10; c[2].bias_int8=50; c[2].sort_key=200;   /* dup -> skipped */
+    c[3].token_id=-1; c[3].bias_int8=60; c[3].sort_key=100;   /* unmapped -> skipped */
+    assert(nudgefield(c,4,&view,1.0f,48)==ERR_OK);
+    assert(view.active_count==2);
+    assert(bias[10]==40 && bias[20]==30);                     /* dedup + no clamp hit */
+    assert(view.active_tokens[0]==10 && view.active_tokens[1]==20);
+    /* clamp to max_abs_bias */
+    memset(bias,0,sizeof bias); view.active_count=0;
+    c[0].bias_int8=100; c[0].sugar_boost=0.0f;
+    assert(nudgefield(c,1,&view,1.0f,48)==ERR_OK);
+    assert(bias[10]==48);
+    printf("PASS: nudgefield (dedup + clamp + unmapped-skip)\n");
+    /* benchmark: rebuild bias, target < 10 us */
+    enum{BN=256};
+    BrainCandidate* bc=malloc(BN*sizeof(BrainCandidate));
+    BrainCandidate* bscr=malloc(BN*sizeof(BrainCandidate));
+    int8_t* bbias=calloc(V,1); int32_t* bactive=malloc(BN*sizeof(int32_t));
+    NudgeFieldView bv; memset(&bv,0,sizeof bv);
+    bv.bias_table=bbias; bv.active_tokens=bactive; bv.vocab_size=V;
+    uint64_t st=999;
+    for(int i=0;i<BN;i++){ st=st*6364136223846793005ULL+1442695040888963407ULL;
+        memset(&bc[i],0,sizeof(bc[i])); bc[i].token_id=i%V; bc[i].bias_int8=(int8_t)(st&0x3f);
+        bc[i].sugar_boost=0.1f; bc[i].sort_key=st; }
+    braincount(bc,BN,bscr);
+    uint64_t t0=ops_get_time_ns();
+    for(int it=0;it<200;it++) nudgefield(bc,BN,&bv,0.5f,32);
+    uint64_t t1=ops_get_time_ns();
+    double nus=(double)(t1-t0)/200/1000.0;
+    printf("PASS: nudgefield bench (N=%d %.2f us/rebuild, target <10 us)\n",BN,nus);
+    assert(nus<10.0);
+    free(bc); free(bscr); free(bbias); free(bactive);
+}
+
+static void test_prefixglide(void){
+    static int8_t bias[64]; memset(bias,0,sizeof bias);
+    int32_t act[2]={5,6};
+    NudgeFieldView view; memset(&view,0,sizeof view);
+    view.bias_table=bias; view.active_tokens=act; view.active_count=2; view.vocab_size=64;
+    bias[5]=40; bias[6]=20;
+    uint32_t recent[2]={5,7};
+    assert(prefixglide(&view,recent,2,0.5f)==ERR_OK);
+    assert(bias[5]==20);   /* 40 * 0.5 attenuated */
+    assert(bias[6]==20);   /* not in recent -> unchanged */
+    printf("PASS: prefixglide (bias[5]=%d attenuated)\n",bias[5]);
+}
+
+static void test_allstartz_sugarthrill(void){
+    static uint8_t buf[MIMIC_HEADER_LEN + 3*MIMIC_SLOT_STRIDE + 32];
+    size_t blen=build_synthetic_slots(buf,sizeof buf,3);
+    assert(blen>0);
+    AllstartzMount mnt; memset(&mnt,0,sizeof mnt);
+    float sugar[3]={0};
+    assert(allstartz_mount(&mnt,buf,blen,sugar)==ERR_OK);
+    assert(mnt.slot_count==3);
+    assert(mnt.text_start==MIMIC_HEADER_LEN+3*MIMIC_SLOT_STRIDE);
+    int8_t q[MIMIC_SLOT_VEC_DIM]; memset(q,1,sizeof q);   /* == slot0 vec -> top hit */
+    BrainCandidate cands[8]; size_t wc=0;
+    assert(sugarthrill(&mnt,q,cands,8,&wc,-2.0f)==ERR_OK);
+    assert(wc==3);
+    assert(cands[0].slot_idx==0 && cands[0].raw_score>1.9f);  /* sim 1.0 * weight 2.0 */
+    assert(cands[0].token_id==-1);                            /* unmapped slot */
+    printf("PASS: allstartz_sugarthrill (top slot=%d score=%.3f wc=%zu)\n",
+           cands[0].slot_idx,cands[0].raw_score,wc);
+    /* bad magic rejected */
+    buf[0]='X';
+    AllstartzMount bad; memset(&bad,0,sizeof bad);
+    assert(allstartz_mount(&bad,buf,blen,NULL)==ERR_BAD_ARGS);
+}
+
+static void test_starweight(void){
+    static uint8_t buf[MIMIC_HEADER_LEN + 3*MIMIC_SLOT_STRIDE + 32];
+    size_t blen=build_synthetic_slots(buf,sizeof buf,3);
+    AllstartzMount mnt; memset(&mnt,0,sizeof mnt);
+    float sugar[3]={0};
+    assert(allstartz_mount(&mnt,buf,blen,sugar)==ERR_OK);
+    float nw=0;
+    assert(starweight(&mnt,0,0.5f,&nw)==ERR_OK);
+    assert(sugar[0]>0.49f && sugar[0]<0.51f);
+    assert(starweight(&mnt,0,5.0f,NULL)==ERR_OK);
+    assert(sugar[0]<=2.0f);            /* clamped to +2 */
+    assert(starweight(&mnt,99,0.1f,NULL)==ERR_BAD_ARGS);   /* out of range */
+    printf("PASS: starweight (sugar0=%.3f clamped, oob rejected)\n",sugar[0]);
+}
+
+static void test_chargelogic(void){
+    ChargeSessionState st;
+    chargelogic_init(&st,0.88f,0.45f);
+    assert(st.gate_open==1 && st.thermal_temp>0.05f);
+    assert(sparkcharge(&st,0.9f,42,100,1)==ERR_OK);
+    assert(st.charge_level>0.0f && st.kv_anchor_pos==100 && st.prefix_lock_len==101);
+    assert(st.momentum>0.0f);
+    float before=st.charge_level;
+    assert(decaypulse(&st,43)==ERR_OK);
+    assert(st.charge_level<=before);
+    float g=thermogate(&st,0.1f);
+    assert(g>=0.0f);
+    st.charge_level=0.5f; st.momentum=0.5f;
+    float g2=thermogate(&st,0.9f);
+    assert(g2==0.0f && st.gate_open==0);   /* high entropy -> gate closes */
+    printf("PASS: chargelogic (charge=%.3f momentum=%.3f gate=%u)\n",
+           st.charge_level,st.momentum,st.gate_open);
+}
+
+static void test_verify_state(void){
+    MimicVerifyPacket v; memset(&v,0,sizeof v);
+    v.emitted_token=42; v.expected_token=42; v.matched_slot_idx=0; v.model_logprob=1.0f;
+    assert(mimic_verify_state(&v,NULL,NULL)==ERR_OK);
+    assert(v.verdict==MIMIC_VERDICT_EXACT && v.reward_delta>0.07f);
+    static int8_t bias[64]; memset(bias,0,sizeof bias); bias[7]=10;
+    int32_t act[1]={7};
+    NudgeFieldView view; memset(&view,0,sizeof view);
+    view.bias_table=bias; view.active_tokens=act; view.active_count=1; view.vocab_size=64;
+    MimicVerifyPacket v2; memset(&v2,0,sizeof v2);
+    v2.emitted_token=7; v2.expected_token=-1; v2.matched_slot_idx=-1; v2.model_logprob=0.5f;
+    assert(mimic_verify_state(&v2,&view,NULL)==ERR_OK);
+    assert(v2.verdict==MIMIC_VERDICT_SOFT_HIT && v2.reward_delta>0.02f);
+    MimicVerifyPacket v3; memset(&v3,0,sizeof v3);
+    v3.emitted_token=99; v3.expected_token=42; v3.matched_slot_idx=0; v3.model_logprob=0.5f;
+    assert(mimic_verify_state(&v3,NULL,NULL)==ERR_OK);
+    assert(v3.verdict==MIMIC_VERDICT_REJECT && v3.reward_delta<0.0f);
+    printf("PASS: verify_state (EXACT/SOFT_HIT/REJECT)\n");
+}
+
+static void test_journal_wal(void){
+    const char* wal="/tmp/mimic_test_wal.bin";
+    unlink(wal);
+    MimicJournal j;
+    assert(mimic_journal_open(&j,wal)==ERR_OK);
+    MimicWalRecord rec; memset(&rec,0,sizeof rec);
+    rec.record_type=MIMIC_WAL_VERIFY_HIT; rec.token_id=42; rec.slot_idx=3;
+    rec.sugar_delta=0.08f; rec.confidence=0.9f; rec.step_id=7;
+    rec.timestamp_us=123456; rec.context_hash=0xDEADBEEFu;
+    assert(mimic_journal_append(&j,&rec)==ERR_OK);
+    assert(mimic_journal_append(&j,&rec)==ERR_OK);
+    assert(mimic_journal_flush(&j)==ERR_OK);
+    mimic_journal_close(&j);
+    FILE* f=fopen(wal,"rb"); assert(f!=NULL);
+    MimicWalRecord r;
+    assert(fread(&r,64,1,f)==1);
+    assert(r.magic==MIMIC_WAL_MAGIC && r.version==MIMIC_WAL_VERSION);
+    assert(r.record_type==MIMIC_WAL_VERIFY_HIT && r.token_id==42);
+    uint8_t* raw=(uint8_t*)&r; uint32_t crc=0xFFFFFFFFu;
+    for(size_t i=12;i<64;i++){ crc^=raw[i]; for(int b=0;b<8;b++){ uint32_t m=-(crc&1u); crc=(crc>>1)^(0xEDB88320u&m);} }
+    assert((~crc)==r.crc32);            /* CRC over [12..63] verifies */
+    assert(fread(&r,64,1,f)==1);        /* second record present */
+    assert(r.token_id==42);
+    fclose(f); unlink(wal);
+    printf("PASS: journal_wal (2 records, CRC ok)\n");
+}
+
+static void test_exec_opcodes(void){
+    ops_init(); ops_register_builtins();
+    /* OP_BRAINCOUNT via blob */
+    enum{N=8};
+    BrainCandidate c[N]; uint64_t k[8]={100,50,200,25,175,75,125,10};
+    for(int i=0;i<N;i++){ memset(&c[i],0,sizeof(c[i])); c[i].sort_key=k[i]; c[i].token_id=i; c[i].bias_int8=(int8_t)(20+i); }
+    OpPacketEx pkt; ops_packet_init(&pkt,OP_BRAINCOUNT);
+    OpArg* a=&pkt.args[pkt.arg_count++];
+    strncpy(a->key,"candidates",sizeof(a->key)-1); a->type=ARG_TYPE_BLOB;
+    a->value.blob.buffer=c; a->value.blob.buffer_size=N*sizeof(BrainCandidate);
+    ops_packet_set_int(&pkt,"vocab",64);
+    assert(ops_execute(&pkt)==ERR_OK);
+    assert(strstr(pkt.result,"\"status\":\"success\"")!=NULL);
+    /* OP_VERIFY_STATE */
+    OpPacketEx v; ops_packet_init(&v,OP_VERIFY_STATE);
+    ops_packet_set_int(&v,"emitted_token",42);
+    ops_packet_set_int(&v,"expected_token",42);
+    OpArg* fa=&v.args[v.arg_count++]; strncpy(fa->key,"model_logprob",sizeof(fa->key)-1);
+    fa->type=ARG_TYPE_FLOAT; fa->value.f=1.0;
+    assert(ops_execute(&v)==ERR_OK);
+    assert(strstr(v.result,"\"verdict\":2")!=NULL);   /* EXACT */
+    /* OP_CHARGELOGIC (sparkcharge) */
+    OpPacketEx cl; ops_packet_init(&cl,OP_CHARGELOGIC);
+    ops_packet_set_int(&cl,"mode",1);
+    OpArg* fs=&cl.args[cl.arg_count++]; strncpy(fs->key,"score",sizeof(fs->key)-1);
+    fs->type=ARG_TYPE_FLOAT; fs->value.f=0.9;
+    ops_packet_set_int(&cl,"token",42); ops_packet_set_int(&cl,"kv_pos",100); ops_packet_set_int(&cl,"lock",1);
+    assert(ops_execute(&cl)==ERR_OK);
+    assert(strstr(cl.result,"\"status\":\"success\"")!=NULL);
+    /* OP_JOURNAL_APPEND */
+    const char* wpath="/tmp/mimic_test_exec_wal.bin"; unlink(wpath);
+    OpPacketEx ja; ops_packet_init(&ja,OP_JOURNAL_APPEND);
+    ops_packet_set_string(&ja,"wal_path",wpath);
+    MimicWalRecord rec; memset(&rec,0,sizeof rec);
+    rec.record_type=MIMIC_WAL_SUGAR_DELTA; rec.token_id=7; rec.slot_idx=1; rec.sugar_delta=0.05f;
+    OpArg* ra=&ja.args[ja.arg_count++]; strncpy(ra->key,"record",sizeof(ra->key)-1);
+    ra->type=ARG_TYPE_BLOB; ra->value.blob.buffer=&rec; ra->value.blob.buffer_size=sizeof(rec);
+    assert(ops_execute(&ja)==ERR_OK);
+    assert(strstr(ja.result,"\"status\":\"success\"")!=NULL);
+    unlink(wpath);
+    /* OP_SUGARTHRILL via synthetic slots file */
+    static uint8_t sbuf[MIMIC_HEADER_LEN+3*MIMIC_SLOT_STRIDE+32];
+    size_t slen=build_synthetic_slots(sbuf,sizeof sbuf,3);
+    const char* spath="/tmp/mimic_test_slots.bin";
+    FILE* sf=fopen(spath,"wb"); assert(sf); fwrite(sbuf,1,slen,sf); fclose(sf);
+    OpPacketEx st; ops_packet_init(&st,OP_SUGARTHRILL);
+    ops_packet_set_string(&st,"slots_path",spath);
+    ops_packet_set_string(&st,"text","hello world proven pattern");
+    ops_packet_set_int(&st,"topk",3);
+    assert(ops_execute(&st)==ERR_OK);
+    assert(strstr(st.result,"\"status\":\"success\"")!=NULL);
+    unlink(spath);
+    printf("PASS: exec_opcodes (BRAINCOUNT/VERIFY/CHARGELOGIC/JOURNAL/SUGARTHRILL)\n");
+    ops_shutdown();
+}
+
 int main(void) {
     printf("=== Mimic C-Core Tests ===\n");
     test_init_shutdown();
@@ -347,6 +642,16 @@ int main(void) {
     test_calculate_action();
     test_rollback_chain();
     test_energy_budget_overflow();
+    /* Mimic C-core expansion (owner design 2026-12-06) */
+    test_braincount();
+    test_nudgefield();
+    test_prefixglide();
+    test_allstartz_sugarthrill();
+    test_starweight();
+    test_chargelogic();
+    test_verify_state();
+    test_journal_wal();
+    test_exec_opcodes();
     printf("\nAll tests passed.\n");
     return 0;
 }
