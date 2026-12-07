@@ -17,12 +17,47 @@ import (
 // recomputing it. Nothing here invents moves — it serves what distillation
 // already proved (survival-indexed slots).
 type Head struct {
-	registry *mesh.MeshRegistry
+	registry  *mesh.MeshRegistry
+	slotsPath string // optional slots.bin (MCSK) path — sugarthrill C fast-path augmentation (richer mesh)
 }
 
 // NewHead wires the head to the same mesh registry the controller uses.
 func NewHead(reg *mesh.MeshRegistry) *Head {
 	return &Head{registry: reg}
+}
+
+// SetSlotsPath points the head at a compiled slots.bin (MCSK) so AdviseStep can
+// augment its candidate context with the C-core sugarthrill fast-path scan — a richer
+// mesh (e.g. 842,505 runtime slots) than the Go text-native registry. Optional and
+// strictly additive: when empty or the file is absent, the head behaves exactly as before
+// (Go registry only). Acceptance never moves here — see sugarthrillMoves.
+func (h *Head) SetSlotsPath(path string) { h.slotsPath = path }
+
+// sugarthrillMoves returns supplementary candidate context from the C-core sugarthrill
+// scan over slots.bin. Augmentation only: these candidates are surfaced as proven-area
+// context, but the acceptance decision (control_prefix vs unknown_step) stays with the Go
+// registry's RAW-similarity floor — weight must not rescue a mismatched area, and the head
+// never invents a "best" from the C scan alone. Returns nil when no slots.bin is configured.
+func (h *Head) sugarthrillMoves(queryText string, topK int) []map[string]interface{} {
+	if h.slotsPath == "" {
+		return nil
+	}
+	st, err := cgo.SugarthrillScan(h.slotsPath, queryText, topK)
+	if err != nil || st == nil || len(st.Candidates) == 0 {
+		return nil
+	}
+	moves := make([]map[string]interface{}, 0, len(st.Candidates))
+	for _, c := range st.Candidates {
+		moves = append(moves, map[string]interface{}{
+			"slot":           c.Slot,
+			"source":         "sugarthrill_c",
+			"invariant":      c.Text,
+			"weighted_score": c.Score,
+			"bias_int8":      c.Bias,
+			"verified":       c.Flags&2 != 0,
+		})
+	}
+	return moves
 }
 
 // AdviseStep returns the best known move for a step: embed → mesh top-k
@@ -61,8 +96,9 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 	if len(result.Results) == 0 {
 		return map[string]interface{}{
 			"recommendation": "unknown_step",
-			"reason":         "no proven slot for this step — compute it",
+			"reason":         "no proven slot in the Go text registry for this step — compute it (C-mesh candidates, if any, are listed in moves)",
 			"similarity":     0,
+			"moves":          h.sugarthrillMoves(queryText, topK),
 		}, nil
 	}
 
@@ -81,6 +117,11 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 			"weighted_score": r.Similarity * r.Weight,
 		})
 	}
+
+	// Augment candidate context with the C-core sugarthrill fast-path (richer slots.bin
+	// mesh). Supplementary only — the acceptance decision below still uses the Go registry's
+	// RAW-similarity floor, so the head never invents a best move from the C scan alone.
+	moves = append(moves, h.sugarthrillMoves(queryText, topK)...)
 
 	// Best move = top slot by weighted similarity (good attracts good).
 	best := result.Results[0]

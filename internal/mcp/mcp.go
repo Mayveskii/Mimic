@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/Mayveskii/Mimic/internal/cgo"
@@ -105,8 +106,29 @@ func NewServer(t Transport, workingDir, meshDir string) *Server {
 		planner:      NewOrchestrator(),
 		head:         NewHead(mesh.Registry()),
 	}
+	// Point the head at the compiled slots.bin (MCSK) for sugarthrill C fast-path
+	// augmentation, if available. Strictly additive — the head falls back to the Go
+	// text-native registry when no slots.bin is present.
+	s.head.SetSlotsPath(resolveSlotsBin(workingDir))
 	s.buildTools()
 	return s
+}
+
+// resolveSlotsBin locates the compiled slots.bin (MCSK C-core mesh) used for the
+// head's sugarthrill augmentation: MIMIC_SLOTS_BIN env override, else
+// <workingDir>/data/mesh/slots.bin. Returns "" when neither exists, so the head
+// silently uses the Go text registry only (no behaviour change).
+func resolveSlotsBin(workingDir string) string {
+	if p := os.Getenv("MIMIC_SLOTS_BIN"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	p := filepath.Join(workingDir, "data", "mesh", "slots.bin")
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	return ""
 }
 
 func (s *Server) buildTools() {
