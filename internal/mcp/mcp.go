@@ -73,14 +73,15 @@ type JSONRPCError struct {
 
 // Server is an MCP server that exposes c-core operations as tools via the orchestrator
 type Server struct {
-	transport         Transport
-	tools             []Tool
-	orchestrator      *orchestrator.Orchestrator
-	workingDir        string
-	mesh       *MeshController
-	index *DumbIndex
-	research        *Research
-	planner       *Orchestrator
+	transport    Transport
+	tools        []Tool
+	orchestrator *orchestrator.Orchestrator
+	workingDir   string
+	mesh         *MeshController
+	index        *DumbIndex
+	research     *Research
+	planner      *Orchestrator
+	head         *Head
 }
 
 // Tool describes an available operation
@@ -93,14 +94,16 @@ type Tool struct {
 
 // NewServer creates an MCP server.
 func NewServer(t Transport, workingDir, meshDir string) *Server {
+	mesh := NewMeshController(meshDir)
 	s := &Server{
-		transport:         t,
-		orchestrator:      orchestrator.NewOrchestrator(10000.0, 1000000.0),
-		workingDir:        workingDir,
-		mesh:       NewMeshController(meshDir),
-		index: NewDumbIndex(workingDir),
-		research:        NewResearch(exa.LoadConfigFromEnv()),
-		planner:       NewOrchestrator(),
+		transport:    t,
+		orchestrator: orchestrator.NewOrchestrator(10000.0, 1000000.0),
+		workingDir:   workingDir,
+		mesh:         mesh,
+		index:        NewDumbIndex(workingDir),
+		research:     NewResearch(exa.LoadConfigFromEnv()),
+		planner:      NewOrchestrator(),
+		head:         NewHead(mesh.Registry()),
 	}
 	s.buildTools()
 	return s
@@ -245,6 +248,27 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 			return resp
 		}
 
+		// Head: best-known-move advice (model decides; head accelerates).
+		if params.Name == "HEAD_ADVISE" {
+			if s.head == nil {
+				resp.Result = meshError("head not initialized")
+				return resp
+			}
+			resp.Result = s.head.HandleHeadAdvise(params.Arguments)
+			return resp
+		}
+		// Telemetry: runtime-measured per-op wall time (real energy profile).
+		if params.Name == "OPS_STATUS" {
+			text := cgo.MeasureSnapshot()
+			if text == "" {
+				text = "no ops measured yet"
+			}
+			resp.Result = map[string]interface{}{
+				"content": []map[string]string{{"type": "text", "text": text}},
+			}
+			return resp
+		}
+
 		// Route Exa tools
 		if params.Name == "EXA_SEARCH" {
 			resp.Result = s.research.HandleExaSearch(params.Arguments)
@@ -306,13 +330,14 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 // transport and per-connection state are replaced.
 func (s *Server) WithTransport(t Transport) *Server {
 	return &Server{
-		transport:         t,
-		tools:             s.tools,
-		orchestrator:      s.orchestrator,
-		workingDir:        s.workingDir,
-		mesh:       s.mesh,
-		index: s.index,
-		research:        s.research,
-		planner:       s.planner,
+		transport:    t,
+		tools:        s.tools,
+		orchestrator: s.orchestrator,
+		workingDir:   s.workingDir,
+		mesh:         s.mesh,
+		index:        s.index,
+		research:     s.research,
+		planner:      s.planner,
+		head:         s.head,
 	}
 }

@@ -1328,6 +1328,42 @@ var DefaultSchemas = []ToolSchema{
 			"required": []string{"goal"},
 		},
 	},
+
+	// ── Head / Telemetry ──────────────────────────────────────────────
+	{
+		Name:        "HEAD_ADVISE",
+		Group:       "mesh",
+		Description: "Ask the head: best known move for the current step, retrieved from the proven mesh area (ranked by similarity*weight) plus a control prefix to place into model state before generation. The model decides where to go; the head accelerates only the known part. Known-only: if the best candidate's raw similarity is below min_similarity, the head returns unknown_step + candidates as context — it never invents a 'best' for a mismatched area.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"query": map[string]interface{}{
+					"type":        "string",
+					"description": "Current step or decision the model is about to make",
+				},
+				"topK": map[string]interface{}{
+					"type":        "integer",
+					"description": "Number of candidate moves to consider (1-10, default 3)",
+					"default":     3,
+				},
+				"min_similarity": map[string]interface{}{
+					"type":        "number",
+					"description": "Raw-similarity acceptance floor for a known area (default 0.45). Weighted score alone must not promote a mismatched slot.",
+					"default":     0.45,
+				},
+			},
+			"required": []string{"query"},
+		},
+	},
+	{
+		Name:        "OPS_STATUS",
+		Group:       "system",
+		Description: "Runtime-measured per-op wall time profile (real energy). Lines: NAME runs avg_ns max_ns. Safe and readonly.",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+	},
 }
 
 // SchemaMap быстрый lookup по имени инструмента

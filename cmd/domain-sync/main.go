@@ -1,304 +1,249 @@
-// Package main: domain-sync collects external knowledge for the Mimic domain
-// slots — OTHER engines, similar projects, papers and archives — reading what
-// is NOT present locally:
-//   - git source trees via HTTPS (raw file reads = "git dumb" read of missing
-//     objects; no full clone, fetch only what we do not have)
-//   - arXiv / web archives (papers, releases)
-//   - GitHub API repo search (similar works)
+// Package main: domain-sync — команда Mimic для ведения sources домена.
 //
-// Sync ticks: re-running with --tick re-reads sources and only ingests what is
-// NOT yet stored (slot id = sha of source+chunk). Slots are written through the
-// same OP_EMBED_LOCAL C-core embedder as MESH_QUERY, so external knowledge and
-// queries live in one vector space.
+// Возможности (всё через gh api, без чтения токенов — полагается на gh-сессию
+// пользователя, от имени которого запущен):
 //
-// Usage:
-//   domain-sync -out data/mesh/text -domain ai \
-//     -engines llama.cpp,vllm-project/vllm,sgl-project/sglang \
-//     -papers "speculative decoding","embedding quantization" -tick 3600
+//	--build-links --users "Mayveskii" --orgs "mv-core" --repos-file <f> \
+//	    --out data/sources/LINKS.md
+//	  Строит полный реестр рабочих ссылок по доменам (mayveskii/mv-core/arxiv)
+//	  для Mimic. Формат строки: domain<TAB>owner/name<TAB>https://github.com/...
+//
+//	--fetch-archives --list <f> --out data/sources --jobs 8
+//	  Качает архивы (gh api repos/<repo>/tarball/<branch>) в data/sources как
+//	  файлы <repo>.tar.gz — релевантные репо из проверенных доменов, поверх
+//	  того что есть, без распаковки (данные = архивы, работа по указателю).
+//
+// Тик обновления — ручной повторный запуск команды.
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"bufio"
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
-	"path"
+	"os/exec"
 	"path/filepath"
-	"regexp"
+	"sort"
 	"strings"
-	"time"
-
-	"github.com/Mayveskii/Mimic/internal/cgo"
-	"github.com/Mayveskii/Mimic/internal/mesh"
+	"sync"
 )
-
-const (
-	userAgent    = "mimic-domain-sync/0.1"
-	githubRawFmt = "https://raw.githubusercontent.com/%s/%s/%s/%s"
-	githubAPIFmt = "https://api.github.com/search/repositories?q=%s&per_page=%d"
-	arxivAPI     = "http://export.arxiv.org/api/query"
-	maxChunk     = 1200
-)
-
-type source struct {
-	kind  string // engine | project | paper | archive
-	name  string
-	text  string
-	ref   string
-	embed []mesh.TextSlot
-}
 
 func main() {
-	var outDir, domain, engines, projects, papers, archive string
-	var tick int
-	flag.StringVar(&outDir, "out", "", "output dir (data/mesh/text)")
-	flag.StringVar(&domain, "domain", "ai", "slot domain")
-	flag.StringVar(&engines, "engines", "", "comma-list of other engine repos owner/name")
-	flag.StringVar(&projects, "projects", "", "comma-list of similar project repos owner/name")
-	flag.StringVar(&papers, "papers", "", "comma-list of paper queries (arXiv)")
-	flag.StringVar(&archive, "archive", "", "comma-list of archive urls (any text/http)")
-	flag.IntVar(&tick, "tick", 0, "sync interval seconds (0 = single run)")
+	var (
+		cmd       string
+		users     string
+		orgs      string
+		reposFile string
+		listFile  string
+		out       string
+		jobs      int
+	)
+	flag.StringVar(&cmd, "cmd", "", "build-links | fetch-archives")
+	flag.StringVar(&users, "users", "", "comma-list of github users")
+	flag.StringVar(&orgs, "orgs", "", "comma-list of github orgs")
+	flag.StringVar(&reposFile, "repos-file", "", "file with owner/name per line")
+	flag.StringVar(&listFile, "list", "", "file with repo lines for fetch-archives")
+	flag.StringVar(&out, "out", "data/sources", "output dir or LINKS.md path")
+	flag.IntVar(&jobs, "jobs", 8, "parallel jobs")
 	flag.Parse()
 
-	if outDir == "" || (engines == "" && projects == "" && papers == "" && archive == "") {
-		fmt.Fprintln(os.Stderr, "usage: domain-sync -out data/mesh/text -engines ... -papers ... [-tick 3600]")
+	switch cmd {
+	case "build-links":
+		if err := buildLinks(users, orgs, reposFile, out); err != nil {
+			fmt.Fprintln(os.Stderr, "build-links:", err)
+			os.Exit(1)
+		}
+	case "fetch-archives":
+		if listFile == "" {
+			fmt.Fprintln(os.Stderr, "need --list")
+			os.Exit(1)
+		}
+		repos := readLines(listFile)
+		if err := fetchArchives(repos, out, jobs); err != nil {
+			fmt.Fprintln(os.Stderr, "fetch-archives:", err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "usage: domain-sync --cmd build-links|fetch-archives ...")
 		os.Exit(1)
 	}
-	if err := cgo.Init(); err != nil {
-		fmt.Fprintf(os.Stderr, "cgo init: %v\n", err)
-		os.Exit(1)
+}
+
+// ghAPI выполняет gh api с пагинацией и jq, возвращает строки stdout.
+func ghAPI(args ...string) ([]string, error) {
+	cmd := exec.Command("gh", args...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
 	}
-	defer cgo.Shutdown()
+	var lines []string
+	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	for sc.Scan() {
+		if t := strings.TrimSpace(sc.Text()); t != "" {
+			lines = append(lines, t)
+		}
+	}
+	return lines, nil
+}
 
-	domainDir := filepath.Join(outDir, domain)
-	_ = os.MkdirAll(domainDir, 0755)
+// buildLinks собирает полный реестр ссылок по доменам.
+func buildLinks(users, orgs, reposFile, outPath string) error {
+	type entry struct{ domain, repo, url string }
+	var entries []entry
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	for _, u := range strings.Split(users, ",") {
+		if u == "" {
+			continue
+		}
+		lines, err := ghAPI("api", "users/"+u+"/repos?per_page=100", "--paginate",
+			"--jq", `.[] | select(.fork==false) | "\(.full_name)\t\(.default_branch)"`)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gh users/%s: %v\n", u, err)
+			continue
+		}
+		for _, l := range lines {
+			repo := strings.SplitN(l, "\t", 2)[0]
+			if repo != "" {
+				entries = append(entries, entry{"mayveskii", repo, "https://github.com/" + repo})
+			}
+		}
+	}
+	for _, o := range strings.Split(orgs, ",") {
+		if o == "" {
+			continue
+		}
+		lines, err := ghAPI("api", "orgs/"+o+"/repos?per_page=100", "--paginate",
+			"--jq", `.[] | "\(.full_name)\t\(.default_branch)"`)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "gh orgs/%s: %v\n", o, err)
+			continue
+		}
+		for _, l := range lines {
+			repo := strings.SplitN(l, "\t", 2)[0]
+			if repo != "" {
+				entries = append(entries, entry{"mv-core", repo, "https://github.com/" + repo})
+			}
+		}
+	}
+	if reposFile != "" {
+		for _, r := range readLines(reposFile) {
+			if r != "" {
+				entries = append(entries, entry{"arxiv-code", r, "https://github.com/" + r})
+			}
+		}
+	}
 
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].domain != entries[j].domain {
+			return entries[i].domain < entries[j].domain
+		}
+		return entries[i].repo < entries[j].repo
+	})
+
+	var b strings.Builder
+	b.WriteString("# Mimic domain sources — рабочие ссылки по доменам (полный реестр)\n")
+	b.WriteString("# Домен: AI research, вычислительная наука, процессорное время.\n")
+	b.WriteString("# Формат: domain<TAB>owner/name<TAB>url\n\n")
 	seen := map[string]bool{}
-	entries, _ := os.ReadDir(domainDir)
 	for _, e := range entries {
-		seen[strings.TrimSuffix(e.Name(), ".md")] = true
+		if seen[e.domain+"\t"+e.repo] {
+			continue
+		}
+		seen[e.domain+"\t"+e.repo] = true
+		b.WriteString(e.domain + "\t" + e.repo + "\t" + e.url + "\n")
 	}
-
-	ingest := func(src source) (int, error) {
-		if src.text == "" {
-			return 0, nil
-		}
-		chunks := chunkText(src.text, maxChunk)
-		weight := 1.5 // proven-experience weight for external git/paper sources
-		n := 0
-		for i, ch := range chunks {
-			id := slotID(src.ref+"#"+fmt.Sprint(i))
-			if seen[id] {
-				continue
-			}
-			emb, err := cgo.EmbedLocalInt8(ch)
-			if err != nil {
-				continue
-			}
-			slot := &mesh.TextSlot{
-				ID:        id,
-				Domain:    domain,
-				Invariant: src.name,
-				Context:   ch,
-				Embed:     emb,
-				Weight:    weight,
-				Metadata: map[string]string{
-					"source":  src.ref,
-					"kind":    src.kind,
-					"fetched": time.Now().UTC().Format(time.RFC3339),
-				},
-			}
-			p := filepath.Join(domainDir, id+".md")
-			if err := os.WriteFile(p, slot.ToMarkdown(), 0644); err != nil {
-				return n, err
-			}
-			seen[id] = true
-			n++
-		}
-		return n, nil
+	if err := os.MkdirAll(filepath.Dir(outPath), 0755); err != nil {
+		return err
 	}
-
-	runSync := func() {
-		var fetched int
-		// 1. Other engines / similar projects: git tree reads (raw, only missing)
-		for _, repo := range strings.Split(engines, ",") {
-			if repo == "" {
-				continue
-			}
-			for _, f := range []string{"README.md", "AGENTS.md", "docs/README.md", "CONTRIBUTING.md"} {
-				text, ref, ok := fetchGitFile(httpClient, repo, f)
-				if !ok {
-					continue
-				}
-				n, _ := ingest(source{kind: "engine", name: repo, text: text, ref: ref})
-				fetched += n
-			}
-		}
-		for _, repo := range strings.Split(projects, ",") {
-			if repo == "" {
-				continue
-			}
-			text, ref, ok := fetchGitFile(httpClient, repo, "AGENTS.md")
-			if !ok {
-				text, ref, ok = fetchGitFile(httpClient, repo, "README.md")
-			}
-			if !ok {
-				continue
-			}
-			n, _ := ingest(source{kind: "project", name: repo, text: text, ref: ref})
-			fetched += n
-		}
-		// 2. Papers: arXiv abstracts (archive, up to 6 per query)
-		for _, q := range strings.Split(papers, ",") {
-			if q == "" {
-				continue
-			}
-			for _, hit := range fetchArxiv(httpClient, q, 6) {
-				n, _ := ingest(source{kind: "paper", name: hit.title, text: hit.summary, ref: hit.id})
-				fetched += n
-			}
-		}
-		// 3. Archive urls (plain text feeds, release notes, docs pages)
-		for _, u := range strings.Split(archive, ",") {
-			if u == "" {
-				continue
-			}
-			text, ok := fetchText(httpClient, u)
-			if !ok {
-				continue
-			}
-			n, _ := ingest(source{kind: "archive", name: u, text: text, ref: u})
-			fetched += n
-		}
-		fmt.Printf("[domain-sync] %s: %d new slots (domain=%s, dir=%s)\n",
-			time.Now().UTC().Format(time.RFC3339), fetched, domain, domainDir)
-	}
-
-	for {
-		runSync()
-		if tick <= 0 {
-			break
-		}
-		time.Sleep(time.Duration(tick) * time.Second)
-	}
+	return os.WriteFile(outPath, []byte(b.String()), 0644)
 }
 
-// fetchGitFile reads a single file from a git tree over HTTPS — only what we
-// do not have locally ("git dumb" read of missing objects, no clone).
-func fetchGitFile(c *http.Client, repo, file string) (string, string, bool) {
-	parts := strings.Split(repo, "/")
-	if len(parts) != 2 {
-		return "", "", false
+// fetchArchives качает tar-архивы репо параллельно в out (без распаковки).
+func fetchArchives(repos []string, outDir string, jobs int) error {
+	if err := os.MkdirAll(outDir, 0755); err != nil {
+		return err
 	}
-	owner, name := parts[0], parts[1]
-	u := fmt.Sprintf(githubRawFmt, url.PathEscape(owner), url.PathEscape(name), "main", file)
-	text, ok := fetchText(c, u)
-	if !ok {
-		u = fmt.Sprintf(githubRawFmt, url.PathEscape(owner), url.PathEscape(name), "master", file)
-		text, ok = fetchText(c, u)
+	var mu sync.Mutex
+	ok, fail := 0, 0
+	sem := make(chan struct{}, jobs)
+	var wg sync.WaitGroup
+	for _, r := range repos {
+		r = strings.TrimSpace(r)
+		if r == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(repo string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			branch := defaultBranch(repo)
+			name := filepath.Base(repo)
+			dest := filepath.Join(outDir, name+".tar.gz")
+			if _, err := os.Stat(dest); err == nil {
+				mu.Lock()
+				ok++
+				mu.Unlock()
+				return // уже есть — не качаем заново
+			}
+			if err := ghDownload(repo, branch, dest); err != nil {
+				mu.Lock()
+				fail++
+				mu.Unlock()
+				fmt.Printf("FAIL %s (%s): %v\n", repo, branch, err)
+				return
+			}
+			mu.Lock()
+			ok++
+			mu.Unlock()
+			fmt.Printf("OK   %s (%s) -> %s\n", repo, branch, dest)
+		}(r)
 	}
-	return text, u, ok
+	wg.Wait()
+	fmt.Printf("fetch-archives: ok=%d fail=%d (dir=%s)\n", ok, fail, outDir)
+	return nil
 }
 
-func fetchText(c *http.Client, u string) (string, bool) {
-	req, err := http.NewRequest(http.MethodGet, u, nil)
+// defaultBranch узнаёт ветку через gh api repos/{repo}.
+func defaultBranch(repo string) string {
+	out, err := ghAPI("api", "repos/"+repo, "--jq", ".default_branch")
+	if err != nil || len(out) == 0 {
+		return "main"
+	}
+	return out[0]
+}
+
+// ghDownload качает tarball через gh api в dest.
+func ghDownload(repo, branch, dest string) error {
+	tmp := dest + ".tmp"
+	cmd := exec.Command("gh", "api", "repos/"+repo+"/tarball/"+branch)
+	f, err := os.Create(tmp)
 	if err != nil {
-		return "", false
+		return err
 	}
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := c.Do(req)
+	cmd.Stdout = f
+	cmd.Stderr = os.Stderr
+	err = cmd.Run()
+	f.Close()
 	if err != nil {
-		return "", false
+		os.Remove(tmp)
+		return err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return "", false
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10)) // 256 KiB per read
-	return string(body), true
+	return os.Rename(tmp, dest)
 }
 
-type arxivHit struct {
-	id      string
-	title   string
-	summary string
-}
-
-func fetchArxiv(c *http.Client, query string, max int) []arxivHit {
-	u := arxivAPI + "?search_query=" + url.QueryEscape(`all:"`+query+`"`) +
-		"&max_results=" + fmt.Sprint(max) + "&sortBy=submittedDate&sortOrder=descending"
-	req, _ := http.NewRequest(http.MethodGet, u, nil)
-	req.Header.Set("User-Agent", userAgent)
-	resp, err := c.Do(req)
+func readLines(p string) []string {
+	f, err := os.Open(p)
 	if err != nil {
 		return nil
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	var hits []arxivHit
-	for _, m := range regexp.MustCompile(`<entry>[\s\S]*?<title>([\s\S]*?)</title>[\s\S]*?<id>([\s\S]*?)</id>[\s\S]*?<summary>([\s\S]*?)</summary>`).FindAllStringSubmatch(string(body), -1) {
-		if len(m) == 4 {
-			hits = append(hits, arxivHit{
-				id:      strings.TrimSpace(m[2]),
-				title:   strings.TrimSpace(m[1]),
-				summary: htmlUnescape(strings.TrimSpace(m[3])),
-			})
-		}
-	}
-	return hits
-}
-
-var reEntity = map[string]string{"&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\""}
-
-func htmlUnescape(s string) string {
-	for k, v := range reEntity {
-		s = strings.ReplaceAll(s, k, v)
-	}
-	return s
-}
-
-func chunkText(text string, max int) []string {
+	defer f.Close()
 	var out []string
-	lines := strings.Split(text, "\n")
-	var cur []string
-	curLen := 0
-	for _, l := range lines {
-		if curLen+len(l) > max && len(cur) > 0 {
-			out = append(out, strings.Join(cur, "\n"))
-			cur = nil
-			curLen = 0
-		}
-		cur = append(cur, l)
-		curLen += len(l) + 1
-	}
-	if len(cur) > 0 {
-		out = append(out, strings.Join(cur, "\n"))
-	}
-	if len(out) == 0 && text != "" {
-		out = append(out, truncate(text, max))
+	sc := bufio.NewScanner(io.LimitReader(f, 1<<30))
+	for sc.Scan() {
+		out = append(out, strings.TrimSpace(sc.Text()))
 	}
 	return out
 }
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
-
-func slotID(ref string) string {
-	h := sha256.Sum256([]byte(ref))
-	return hex.EncodeToString(h[:12])
-}
-
-// keep json import for future metadata use and ensure http reuse
-var _ = json.Marshal
-var _ = path.Base

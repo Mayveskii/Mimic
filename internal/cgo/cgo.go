@@ -18,6 +18,7 @@ extern const char* cgo_get_error_msg(ValidationResult* vr);
 extern ValidationResult cgo_validate_chain(OpPacketEx* packets, size_t count, ExecContext* ctx);
 extern int cgo_execute_chain(OpPacketEx* packets, size_t count, ExecContext* ctx);
 extern const char* cgo_get_packet_result(OpPacketEx* packets, size_t idx);
+extern char* cgo_ops_measure_snapshot(char* buf, size_t cap);
 */
 import "C"
 import (
@@ -162,7 +163,6 @@ func ExecuteChainAllow(packets []Packet, budgetTokens, budgetTimeMS float32, all
 		ctx.explicit_allow = 1
 	}
 
-
 	result := C.cgo_execute_chain((*C.OpPacketEx)(ptr), C.size_t(len(packets)), ctx)
 
 	// Get validation info for energy/latency
@@ -212,4 +212,19 @@ func GetAvailableTools() []string {
 // PacketFromToolCall converts an MCP tool call name and arguments into a Packet.
 func PacketFromToolCall(name string, args map[string]interface{}) (Packet, error) {
 	return Packet{Opcode: name, Args: args}, nil
+}
+
+// MeasureSnapshot returns the runtime-measured per-op wall time profile:
+// "NAME runs avg_ns max_ns" per line, for every op that executed at least once.
+func MeasureSnapshot() string {
+	buf := make([]byte, 1<<16)
+	p := C.cgo_ops_measure_snapshot((*C.char)(unsafe.Pointer(&buf[0])), C.size_t(len(buf)))
+	if p == nil {
+		return ""
+	}
+	end := 0
+	for end < len(buf) && buf[end] != 0 {
+		end++
+	}
+	return string(buf[:end])
 }

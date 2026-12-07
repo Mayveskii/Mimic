@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* ============================================================================
  * CGO Helper Functions
@@ -67,4 +68,25 @@ const char* cgo_get_packet_result(OpPacketEx* packets, size_t idx) {
     if (!packets) return "";
     OpPacketEx* p = &packets[idx];
     return p->result;
+}
+
+/* Snapshot of per-op measured wall time (ns): "NAME runs avg_ns max_ns", one per
+ * line, for every op that has executed at least once. The head / telemetry uses
+ * this as the real energy profile instead of the hand-filled static costs. */
+char* cgo_ops_measure_snapshot(char* buf, size_t cap) {
+    if (!buf || cap == 0) return buf;
+    size_t used = 0;
+    for (OpCode op = 0; op < OP_MAX && used + 128 < cap; op++) {
+        uint64_t total, count, maxns;
+        ops_measure_snapshot(op, &total, &count, &maxns);
+        if (count == 0) continue;
+        const char* name = ops_opcode_to_string(op);
+        int n = snprintf(buf + used, cap - used, "%s %llu %llu %llu\n",
+                         name, (unsigned long long)count,
+                         (unsigned long long)(total / count),
+                         (unsigned long long)maxns);
+        if (n < 0 || (size_t)n >= cap - used) break;
+        used += (size_t)n;
+    }
+    return buf;
 }

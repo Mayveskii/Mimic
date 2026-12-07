@@ -46,6 +46,11 @@ func embedLocalInt8(text string) ([384]int8, error) {
 	return cgo.EmbedLocalInt8(text)
 }
 
+// Registry exposes the mesh registry for other components (head, planner).
+func (h *MeshController) Registry() *mesh.MeshRegistry {
+	return h.registry
+}
+
 // HandleMeshQuery processes the MESH_QUERY tool call.
 func (h *MeshController) HandleMeshQuery(args map[string]interface{}) map[string]interface{} {
 	if h.registry == nil {
