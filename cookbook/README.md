@@ -1,64 +1,46 @@
 # Mimic Cookbook
 
-> Inspired by [OpenAI Cookbook](https://github.com/openai/openai-cookbook) — recipes for building with LLMs.
->
-> **Mimic Cookbook** — recipes for building deterministic AI agents with MCP tools.
+> Recipes for building deterministic AI agents with Mimic's MCP tools.
+> Each recipe: a real problem → exact `tools/call` JSON → what actually comes back.
+> Structure inspired by the OpenAI Cookbook. **Metrics are measured, never invented.**
 
-## Philosophy
+## Honest status
 
-Every recipe contains:
-- **Problem:** What you need to do
-- **Solution:** Exact Mimic tool calls (copy-paste ready)
-- **Before/After:** Metrics proving effectiveness
-- **Data:** Real outputs from actual runs (no mocks)
+This cookbook used to advertise six recipes plus a `benchmarks/results.md` and a
+"Tokens Saved" column (0/15/30/85/95%). **Those files do not exist and those
+percentages were never measured.** They are removed. Only what is below is claimed.
 
----
+| # | Recipe | Tools | Tier |
+|---|--------|-------|------|
+| 1 | [File Operations](recipes/01-file-operations.md) | `SYS_FILE_READ`, `SYS_FILE_EXISTS`, `HASH_SHA256` | single tool |
+| 2 | [Git Workflow](recipes/02-git-workflow.md) | `GIT_STATUS`, `GIT_DIFF`, `GIT_ADD`, `GIT_COMMIT` | tool chain |
 
-## Recipe Index
+Recipes 3–6 (Build & Test, Code Analysis, Batch Processing, K8s) are **not written**.
+Add them only with real, measured output from actual runs — no estimated "% saved".
 
-| # | Recipe | Tier | Status | Tokens Saved |
-|---|--------|------|--------|-------------|
-| 1 | [File Operations](recipes/01-file-operations.md) | 1 | ✅ Tested | 0% |
-| 2 | [Git Workflow](recipes/02-git-workflow.md) | 2 | ✅ Tested | 15% |
-| 3 | [Build & Test](recipes/03-build-test.md) | 2 | ✅ Tested | 30% |
-| 4 | [Code Analysis](recipes/04-code-analysis.md) | 3 | ✅ Tested | 85% |
-| 5 | [Batch Processing](recipes/05-batch-processing.md) | 3 | 🔄 Planned | 95% |
-| 6 | [K8s Operations](recipes/06-k8s-operations.md) | 3 | ⏳ Future | - |
-
----
-
-## Benchmark Results
-
-See [benchmarks/results.md](benchmarks/results.md) for full metrics.
-
-**Quick summary:**
-- **Tier 1 (Single tools):** 4/4 PASS, 0 retries, $0.001 per call
-- **Tier 2 (Tool chains):** 2/2 PASS with `SYS_FILE_READ`, 1 retry avg
-- **Tier 3 (Complex analysis):** 2/2 PASS with compression, 95% token reduction
-
----
-
-## How to Use This Cookbook
+## How to use
 
 ```bash
-# Start Mimic MCP server
-./bin/mimic serve
-
-# Run any recipe example (copy from recipe page)
-mimic_SYS_FILE_READ path="README.md"
+./bin/mimic serve            # MCP server: stdio, or `serve --tcp :1337`
 ```
 
-**For agents:** Each recipe includes the exact JSON-RPC request the agent should send.
+Then send the JSON-RPC `tools/call` request shown in each recipe. Every Mimic tool
+is validated **before** execution (schema + conflict matrix), and the result lands in
+the packet `result` — so the agent gets structured output, not raw shell scraping.
 
----
+## What a recipe must contain
 
-## Contributing Recipes
+- **Problem** — the real task.
+- **Solution** — exact `tools/call` JSON (copy-paste ready).
+- **Real response** — pasted from an actual run, with the date + commit it came from.
+- **Measured metric only** — if you state a number, you measured it. No guessed
+  "token-saved %" or error-rate deltas.
 
-1. Test the recipe on real data
-2. Measure before/after metrics
-3. Submit PR with recipe + benchmark results
-4. All recipes must pass 13 QAC checks
+## Contributing
 
----
+1. Run the tool calls against the real server (no mocks).
+2. Paste the actual responses (cite run date + commit).
+3. State only measured numbers.
+4. `make check` must stay green (lint + test + semantics + config).
 
-*Built with determination. Every recipe has a source. Every metric is measured.*
+*Every recipe has a source. Every number is measured.*

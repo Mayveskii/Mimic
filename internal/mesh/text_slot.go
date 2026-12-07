@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -20,6 +21,7 @@ type TextSlot struct {
 	Actions   []string   // One per line, e.g. "SYS_FILE_READ path=/tmp"
 	Links     []SlotLink // Cross-domain edges
 	Embed     [EmbedDim]int8
+	Weight    float64 // proven-experience weight (.git history, # comments = 1.5)
 	Metadata  map[string]string
 }
 
@@ -60,14 +62,22 @@ func (s *TextSlot) ToMarkdown() []byte {
 		embedBytes[i] = byte(v)
 	}
 	b.WriteString(base64.StdEncoding.EncodeToString(embedBytes) + "\n\n")
-	if len(s.Metadata) > 0 {
+	meta := s.Metadata
+	if meta == nil {
+		meta = map[string]string{}
+	}
+	if s.Weight > 0 {
+		meta["weight"] = fmt.Sprintf("%.2f", s.Weight)
+	}
+	if len(meta) > 0 {
 		b.WriteString("## Metadata\n")
-		keys := make([]string, 0, len(s.Metadata))
-		for k := range s.Metadata {
+		keys := make([]string, 0, len(meta))
+		for k := range meta {
 			keys = append(keys, k)
 		}
+		sort.Strings(keys)
 		for _, k := range keys {
-			b.WriteString(fmt.Sprintf("- %s: %s\n", k, s.Metadata[k]))
+			b.WriteString(fmt.Sprintf("- %s: %s\n", k, meta[k]))
 		}
 		b.WriteString("\n")
 	}
@@ -136,6 +146,11 @@ func ParseTextSlot(data []byte) (*TextSlot, error) {
 				parts := strings.SplitN(strings.TrimPrefix(line, "- "), ": ", 2)
 				if len(parts) == 2 {
 					slot.Metadata[parts[0]] = parts[1]
+					if parts[0] == "weight" {
+						if w, err := strconv.ParseFloat(parts[1], 64); err == nil {
+							slot.Weight = w
+						}
+					}
 				}
 			}
 		}

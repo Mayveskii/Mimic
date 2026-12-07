@@ -44,3 +44,15 @@ data/mesh/graphs/
 /mimic
 bin/mimic.js
 .agents/
+
+# Build artifacts (C core)
+core/*.o
+core/*.a
+core/test_runner
+
+# Workspace db
+.mimic/
+
+# Distillation staging: cloned upstream domain repos (~4 GB, untracked).
+# Excluded from the go module via data/sources/go.mod (nested-module boundary).
+data/sources/

@@ -18,6 +18,7 @@ extern const char* cgo_get_error_msg(ValidationResult* vr);
 extern ValidationResult cgo_validate_chain(OpPacketEx* packets, size_t count, ExecContext* ctx);
 extern int cgo_execute_chain(OpPacketEx* packets, size_t count, ExecContext* ctx);
 extern const char* cgo_get_packet_result(OpPacketEx* packets, size_t idx);
+extern char* cgo_ops_measure_snapshot(char* buf, size_t cap);
 */
 import "C"
 import (
@@ -139,6 +140,14 @@ func ValidateChain(packets []Packet, budgetTokens, budgetTimeMS float32) ChainRe
 
 // ExecuteChain validates and executes a chain of operations.
 func ExecuteChain(packets []Packet, budgetTokens, budgetTimeMS float32) (ChainResult, error) {
+	return ExecuteChainAllow(packets, budgetTokens, budgetTimeMS, false)
+}
+
+// ExecuteChainAllow validates and executes a chain, optionally granting the
+// explicit allow flag so dangerous ops (GIT_COMMIT, SYS_EXEC, ...) pass the
+// permission check. Only the MCP fast path (model explicitly invoked a tool)
+// sets allow=true; internal callers stay deny-by-default.
+func ExecuteChainAllow(packets []Packet, budgetTokens, budgetTimeMS float32, allow bool) (ChainResult, error) {
 	ptr := EncodeChain(packets)
 	if ptr == nil {
 		return ChainResult{Valid: false, ErrorCode: int(C.ERR_INVALID_CHAIN), ErrorMessage: "failed to allocate packets"},
@@ -149,6 +158,10 @@ func ExecuteChain(packets []Packet, budgetTokens, budgetTimeMS float32) (ChainRe
 	ctx := &C.ExecContext{}
 	ctx.session_budget_tokens = C.float(budgetTokens)
 	ctx.session_budget_time_ms = C.float(budgetTimeMS)
+	ctx.explicit_allow = 0
+	if allow {
+		ctx.explicit_allow = 1
+	}
 
 	result := C.cgo_execute_chain((*C.OpPacketEx)(ptr), C.size_t(len(packets)), ctx)
 
@@ -199,4 +212,19 @@ func GetAvailableTools() []string {
 // PacketFromToolCall converts an MCP tool call name and arguments into a Packet.
 func PacketFromToolCall(name string, args map[string]interface{}) (Packet, error) {
 	return Packet{Opcode: name, Args: args}, nil
+}
+
+// MeasureSnapshot returns the runtime-measured per-op wall time profile:
+// "NAME runs avg_ns max_ns" per line, for every op that executed at least once.
+func MeasureSnapshot() string {
+	buf := make([]byte, 1<<16)
+	p := C.cgo_ops_measure_snapshot((*C.char)(unsafe.Pointer(&buf[0])), C.size_t(len(buf)))
+	if p == nil {
+		return ""
+	}
+	end := 0
+	for end < len(buf) && buf[end] != 0 {
+		end++
+	}
+	return string(buf[:end])
 }

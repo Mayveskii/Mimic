@@ -3,7 +3,7 @@
 > **Tier:** 1 (Single tool)  
 > **Complexity:** Low  
 > **Status:** ✅ Tested and passing  
-> **Token savings:** Low (small outputs)
+> **Token savings:** not measured — omitted (facts only)
 
 ## Problem
 
@@ -79,13 +79,14 @@ exists: true
 b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9
 ```
 
-## Before vs After
+## Why deterministic
 
-| Metric | Before (raw bash) | After (Mimic) |
-|--------|------------------|---------------|
-| Path errors | ~10% (wrong cwd) | 0% (resolved against project root) |
-| Mode errors | ~30% (IO_READ needs fd) | 0% (SYS_FILE_READ by path) |
-| Output capture | Manual | Automatic in `result` |
+- `SYS_FILE_READ` takes a `path` resolved against the project root — no cwd guessing,
+  no fd juggling (`IO_READ` needs an fd).
+- Output is captured into the packet `result` (structured), not scraped from a shell.
+
+_(Earlier drafts showed estimated error-rate percentages here. They were never
+measured, so they are removed — facts only.)_
 
 ## Data Source
 

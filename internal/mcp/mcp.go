@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/Mayveskii/Mimic/internal/cgo"
@@ -73,14 +74,15 @@ type JSONRPCError struct {
 
 // Server is an MCP server that exposes c-core operations as tools via the orchestrator
 type Server struct {
-	transport         Transport
-	tools             []Tool
-	orchestrator      *orchestrator.Orchestrator
-	workingDir        string
-	meshHandler       *MeshHandler
-	projectMapHandler *ProjectMapHandler
-	exaHandler        *ExaHandler
-	planHandler       *PlanHandler
+	transport    Transport
+	tools        []Tool
+	orchestrator *orchestrator.Orchestrator
+	workingDir   string
+	mesh         *MeshController
+	index        *DumbIndex
+	research     *Research
+	planner      *Orchestrator
+	head         *Head
 }
 
 // Tool describes an available operation
@@ -92,18 +94,41 @@ type Tool struct {
 }
 
 // NewServer creates an MCP server.
-func NewServer(t Transport, workingDir, meshDir, embedEndpoint string) *Server {
+func NewServer(t Transport, workingDir, meshDir string) *Server {
+	mesh := NewMeshController(meshDir)
 	s := &Server{
-		transport:         t,
-		orchestrator:      orchestrator.NewOrchestrator(10000.0, 1000000.0),
-		workingDir:        workingDir,
-		meshHandler:       NewMeshHandler(meshDir, embedEndpoint),
-		projectMapHandler: NewProjectMapHandler(workingDir, embedEndpoint),
-		exaHandler:        NewExaHandler(exa.LoadConfigFromEnv()),
-		planHandler:       NewPlanHandler(),
+		transport:    t,
+		orchestrator: orchestrator.NewOrchestrator(10000.0, 1000000.0),
+		workingDir:   workingDir,
+		mesh:         mesh,
+		index:        NewDumbIndex(workingDir),
+		research:     NewResearch(exa.LoadConfigFromEnv()),
+		planner:      NewOrchestrator(),
+		head:         NewHead(mesh.Registry()),
 	}
+	// Point the head at the compiled slots.bin (MCSK) for sugarthrill C fast-path
+	// augmentation, if available. Strictly additive — the head falls back to the Go
+	// text-native registry when no slots.bin is present.
+	s.head.SetSlotsPath(resolveSlotsBin(workingDir))
 	s.buildTools()
 	return s
+}
+
+// resolveSlotsBin locates the compiled slots.bin (MCSK C-core mesh) used for the
+// head's sugarthrill augmentation: MIMIC_SLOTS_BIN env override, else
+// <workingDir>/data/mesh/slots.bin. Returns "" when neither exists, so the head
+// silently uses the Go text registry only (no behaviour change).
+func resolveSlotsBin(workingDir string) string {
+	if p := os.Getenv("MIMIC_SLOTS_BIN"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	p := filepath.Join(workingDir, "data", "mesh", "slots.bin")
+	if _, err := os.Stat(p); err == nil {
+		return p
+	}
+	return ""
 }
 
 func (s *Server) buildTools() {
@@ -203,59 +228,80 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 
 		// Route mesh tools through Go handler (not C-core)
 		if params.Name == "MESH_QUERY" {
-			resp.Result = s.meshHandler.HandleMeshQuery(params.Arguments)
+			resp.Result = s.mesh.HandleMeshQuery(params.Arguments)
 			return resp
 		}
 		if params.Name == "MESH_STATUS" {
-			resp.Result = s.meshHandler.HandleMeshStatus()
+			resp.Result = s.mesh.HandleMeshStatus()
 			return resp
 		}
 		if params.Name == "EXECUTE_PATTERN" {
-			resp.Result = s.meshHandler.HandleExecutePattern(params.Arguments)
+			resp.Result = s.mesh.HandleExecutePattern(params.Arguments)
 			return resp
 		}
 
 		// Route project map tools
 		if params.Name == "PROJECT_MAP_INDEX" {
-			resp.Result = s.projectMapHandler.HandleIndex()
+			resp.Result = s.index.HandleIndex()
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_STATUS" {
-			resp.Result = s.projectMapHandler.HandleStatus()
+			resp.Result = s.index.HandleStatus()
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_QUERY_SYMBOL" {
-			resp.Result = s.projectMapHandler.HandleQuerySymbol(params.Arguments)
+			resp.Result = s.index.HandleQuerySymbol(params.Arguments)
 			return resp
 		}
 		if params.Name == "PROJECT_MAP_SEARCH_TEXT" {
-			resp.Result = s.projectMapHandler.HandleSearchText(params.Arguments)
+			resp.Result = s.index.HandleSearchText(params.Arguments)
 			return resp
 		}
 		if params.Name == "WORKSPACE_SYNTHESIZE" {
-			resp.Result = s.projectMapHandler.HandleSynthesize()
+			resp.Result = s.index.HandleSynthesize()
 			return resp
 		}
 		if params.Name == "MESH_AUTO_APPLY" {
-			resp.Result = s.meshHandler.HandleMeshAutoApply(params.Arguments)
+			resp.Result = s.mesh.HandleMeshAutoApply(params.Arguments)
 			return resp
 		}
 		if params.Name == "PLAN_GENERATE" {
-			resp.Result = s.planHandler.HandleGeneratePlan(params.Arguments)
+			resp.Result = s.planner.HandleGeneratePlan(params.Arguments)
+			return resp
+		}
+
+		// Head: best-known-move advice (model decides; head accelerates).
+		if params.Name == "HEAD_ADVISE" {
+			if s.head == nil {
+				resp.Result = meshError("head not initialized")
+				return resp
+			}
+			resp.Result = s.head.HandleHeadAdvise(params.Arguments)
+			return resp
+		}
+		// Telemetry: runtime-measured per-op wall time (real energy profile).
+		if params.Name == "OPS_STATUS" {
+			text := cgo.MeasureSnapshot()
+			if text == "" {
+				text = "no ops measured yet"
+			}
+			resp.Result = map[string]interface{}{
+				"content": []map[string]string{{"type": "text", "text": text}},
+			}
 			return resp
 		}
 
 		// Route Exa tools
 		if params.Name == "EXA_SEARCH" {
-			resp.Result = s.exaHandler.HandleExaSearch(params.Arguments)
+			resp.Result = s.research.HandleExaSearch(params.Arguments)
 			return resp
 		}
 		if params.Name == "EXA_FETCH" {
-			resp.Result = s.exaHandler.HandleExaFetch(params.Arguments)
+			resp.Result = s.research.HandleExaFetch(params.Arguments)
 			return resp
 		}
 		if params.Name == "MIMIC_RESEARCH" {
-			resp.Result = s.exaHandler.HandleMimicResearch(params.Arguments)
+			resp.Result = s.research.HandleMimicResearch(params.Arguments)
 			return resp
 		}
 
@@ -266,7 +312,9 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 			return resp
 		}
 
-		cr, err := cgo.ExecuteChain([]cgo.Packet{pkt}, 100000.0, 60000.0)
+		// The model explicitly invoked this tool via MCP — grant the explicit allow
+		// flag so dangerous ops (GIT_COMMIT, SYS_EXEC, ...) pass the permission check.
+		cr, err := cgo.ExecuteChainAllow([]cgo.Packet{pkt}, 100000.0, 60000.0, true)
 		if err != nil {
 			resp.Result = map[string]interface{}{
 				"content": []map[string]string{
@@ -304,13 +352,14 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 // transport and per-connection state are replaced.
 func (s *Server) WithTransport(t Transport) *Server {
 	return &Server{
-		transport:         t,
-		tools:             s.tools,
-		orchestrator:      s.orchestrator,
-		workingDir:        s.workingDir,
-		meshHandler:       s.meshHandler,
-		projectMapHandler: s.projectMapHandler,
-		exaHandler:        s.exaHandler,
-		planHandler:       s.planHandler,
+		transport:    t,
+		tools:        s.tools,
+		orchestrator: s.orchestrator,
+		workingDir:   s.workingDir,
+		mesh:         s.mesh,
+		index:        s.index,
+		research:     s.research,
+		planner:      s.planner,
+		head:         s.head,
 	}
 }

@@ -101,6 +101,12 @@ static OpCodeDef g_op_registry[MAX_OPS];
 static uint8_t g_conflict_matrix[256][256];
 static float g_energy_costs[256][3];
 
+/* Measured per-op wall time (ns), accumulated at runtime — the real energy
+ * profile that replaces the hand-filled static costs over time. */
+static uint64_t g_measured_total_ns[OP_MAX];
+static uint64_t g_measured_count[OP_MAX];
+static uint64_t g_measured_max_ns[OP_MAX];
+
 /* ============================================================================
  * Worktree pool (git-native execution substrate)
  * ============================================================================ */
@@ -297,6 +303,33 @@ static void init_conflict_matrix(void) {
     g_conflict_matrix[OP_PROC_KILL][OP_PROC_SPAWN]              = CONFLICT_HIGH;
     g_conflict_matrix[OP_SYS_ENV_SET][OP_SYS_EXEC]              = CONFLICT_MEDIUM;
     g_conflict_matrix[OP_SYS_EXEC][OP_SYS_ENV_SET]              = CONFLICT_MEDIUM;
+
+    /* Auto-derived conflicts from resource flags: two ops touching the same
+     * mutable resource class conflict, higher when either is DANGEROUS or
+     * both write. Readonly peers on the same class never conflict. */
+    for (OpCode a = 0; a < OP_MAX; a++) {
+        const OpCodeDef* da = &g_op_registry[a];
+        if (!da->execute) continue;
+        for (OpCode b = (OpCode)(a + 1); b < OP_MAX; b++) {
+            const OpCodeDef* db = &g_op_registry[b];
+            if (!db->execute) continue;
+            static const uint32_t classes[4] = { OP_FLAG_DISK, OP_FLAG_MEMORY, OP_FLAG_NETWORK, 0 };
+            for (int c = 0; c < 4; c++) {
+                uint32_t r = classes[c];
+                if (r && !((da->required_flags & r) && (db->required_flags & r))) continue;
+                /* both touch resource class r (r==0: proc/system fallback) */
+                bool aw = !(da->required_flags & OP_FLAG_READONLY);
+                bool bw = !(db->required_flags & OP_FLAG_READONLY);
+                if (!aw && !bw) continue; /* both readonly — safe parallel */
+                uint8_t lvl = (aw && bw) ? CONFLICT_HIGH :
+                              ((da->required_flags & OP_FLAG_DANGEROUS) || (db->required_flags & OP_FLAG_DANGEROUS)) ? CONFLICT_HIGH
+                              : CONFLICT_MEDIUM;
+                if (g_conflict_matrix[a][b] < lvl) g_conflict_matrix[a][b] = lvl;
+                if (g_conflict_matrix[b][a] < lvl) g_conflict_matrix[b][a] = lvl;
+                break;
+            }
+        }
+    }
 }
 
 static void init_energy_costs(void) {
@@ -439,18 +472,8 @@ static bool arg_value_bool(OpPacketEx* packet, const char* key, bool default_val
 }
 
 /* ============================================================================
- * Permission stubs (session layer integration points)
+ * Permission (single explicit flag set by the caller)
  * ============================================================================ */
-bool session_has_explicit_allow(OpCode opcode, uint32_t chain_id) {
-    (void)opcode;
-    (void)chain_id;
-    return false; /* Default deny -- session layer overrides */
-}
-
-bool session_has_2vote_verify(uint32_t chain_id) {
-    (void)chain_id;
-    return false; /* Default deny -- session layer overrides */
-}
 
 /* ============================================================================
  * Lifecycle
@@ -561,6 +584,18 @@ static const struct { OpCode code; const char* name; } g_opcode_names[] = {
     { OP_SELF_STRATEGY_PIVOT, "SELF_STRATEGY_PIVOT" },
     { OP_SELF_PROGRESS_ASSESS, "SELF_PROGRESS_ASSESS" },
     { OP_SELF_CONTEXT_SUMMARIZE, "SELF_CONTEXT_SUMMARIZE" },
+    { OP_MESH_QUERY, "MESH_QUERY" },
+    { OP_MESH_INSERT, "MESH_INSERT" },
+    { OP_MESH_UPDATE, "MESH_UPDATE" },
+    { OP_MESH_STORE, "MESH_STORE" },
+    { OP_MESH_LOAD, "MESH_LOAD" },
+    { OP_EMBED_LOCAL, "EMBED_LOCAL" },
+    { OP_SUGARTHRILL, "SUGARTHRILL" },
+    { OP_BRAINCOUNT, "BRAINCOUNT" },
+    { OP_CHARGELOGIC, "CHARGELOGIC" },
+    { OP_VERIFY_STATE, "VERIFY_STATE" },
+    { OP_JOURNAL_APPEND, "JOURNAL_APPEND" },
+    { OP_EXECUTE_PATTERN, "EXECUTE_PATTERN" },
     { OP_MAX, NULL }
 };
 
@@ -639,6 +674,20 @@ uint64_t ops_get_time_ns(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+void ops_measure_accumulate(OpCode op, uint64_t ns) {
+    if (op >= OP_MAX) return;
+    g_measured_total_ns[op] += ns;
+    g_measured_count[op]++;
+    if (ns > g_measured_max_ns[op]) g_measured_max_ns[op] = ns;
+}
+
+void ops_measure_snapshot(OpCode op, uint64_t* total_ns, uint64_t* count, uint64_t* max_ns) {
+    if (op >= OP_MAX) return;
+    if (total_ns) *total_ns = g_measured_total_ns[op];
+    if (count) *count = g_measured_count[op];
+    if (max_ns) *max_ns = g_measured_max_ns[op];
 }
 
 /* ============================================================================
@@ -844,18 +893,12 @@ ValidationResult ops_validate_chain(const OpPacketEx* packets, size_t count, Exe
     for (size_t i = 0; i < count; i++) {
         const OpCodeDef* def = &g_op_registry[packets[i].opcode];
         if ((def->required_flags & OP_FLAG_DANGEROUS) || (packets[i].flags & OP_FLAG_DANGEROUS)) {
-            if (!session_has_explicit_allow(packets[i].opcode, ctx ? ctx->chain_id : 0)) {
+            /* Granted only by an explicit caller flag (MCP fast path sets it when
+             * the model invoked the tool). No hidden 2-vote fiction. */
+            if (!(ctx && ctx->explicit_allow)) {
                 result.error_code = ERR_PERMISSION;
                 result.invalid_op_index = (uint32_t)i;
                 snprintf(result.error_msg, ERR_MSG_LEN, "Permission denied: dangerous op %s", def->name);
-                return result;
-            }
-        }
-        if (def->safety_level == 0) {
-            if (!session_has_2vote_verify(ctx ? ctx->chain_id : 0)) {
-                result.error_code = ERR_PERMISSION;
-                result.invalid_op_index = (uint32_t)i;
-                snprintf(result.error_msg, ERR_MSG_LEN, "Permission denied: critical op %s requires 2-vote", def->name);
                 return result;
             }
         }
@@ -1493,21 +1536,23 @@ static int exec_sys_exec(OpPacketEx* packet) {
 /* --- Build (execve-based) --- */
 static int exec_build_compile(OpPacketEx* packet) {
     const char* target = arg_value_string(packet, "target");
+    const char* dir = arg_value_string(packet, "dir");
     if (target) {
         char* argv[] = {"make", (char*)target, NULL};
-        return execve_cmd(packet, "make", argv, NULL);
+        return execve_cmd(packet, "make", argv, dir);
     } else {
         char* argv[] = {"make", NULL};
-        return execve_cmd(packet, "make", argv, NULL);
+        return execve_cmd(packet, "make", argv, dir);
     }
 }
 
 static int exec_build_link(OpPacketEx* packet) {
     const char* target = arg_value_string(packet, "target");
     const char* objects = arg_value_string(packet, "objects");
+    const char* dir = arg_value_string(packet, "dir");
     if (target && objects) {
         char* argv[] = {"gcc", "-o", (char*)target, (char*)objects, NULL};
-        return execve_cmd(packet, "gcc", argv, NULL);
+        return execve_cmd(packet, "gcc", argv, dir);
     }
     snprintf(packet->result, sizeof(packet->result), "link: need target + objects");
     packet->result_len = strlen(packet->result);
@@ -1568,41 +1613,45 @@ static int exec_git_diff(OpPacketEx* packet) {
 
 static int exec_git_add(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
+    const char* dir = arg_value_string(packet, "dir");
     if (path) {
         char* argv[] = {"git", "add", (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "add", "-A", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
 static int exec_git_commit(OpPacketEx* packet) {
     const char* message = arg_value_string(packet, "message");
+    const char* dir = arg_value_string(packet, "dir");
     if (message) {
         char* argv[] = {"git", "commit", "-m", (char*)message, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "commit", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
 static int exec_git_checkout(OpPacketEx* packet) {
     const char* branch = arg_value_string(packet, "branch");
+    const char* dir = arg_value_string(packet, "dir");
     if (!branch) return ERR_BAD_ARGS;
     char* argv[] = {"git", "checkout", (char*)branch, NULL};
-    return execve_cmd(packet, "git", argv, NULL);
+    return execve_cmd(packet, "git", argv, dir);
 }
 
 static int exec_git_branch(OpPacketEx* packet) {
     const char* name = arg_value_string(packet, "name");
+    const char* dir = arg_value_string(packet, "dir");
     if (name) {
         char* argv[] = {"git", "branch", (char*)name, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     } else {
         char* argv[] = {"git", "branch", "--list", NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, dir);
     }
 }
 
@@ -1906,21 +1955,23 @@ static int exec_research_context_summarize(OpPacketEx* packet) {
 static int exec_self_checkpoint_create(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
     const char* branch = arg_value_string(packet, "branch");
+    const char* repo = arg_value_string(packet, "repo");
     if (!path) return ERR_BAD_ARGS;
     if (branch) {
         char* argv[] = {"git", "worktree", "add", "-b", (char*)branch, (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, repo);
     } else {
         char* argv[] = {"git", "worktree", "add", (char*)path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
+        return execve_cmd(packet, "git", argv, repo);
     }
 }
 
 static int exec_self_checkpoint_restore(OpPacketEx* packet) {
     const char* path = arg_value_string(packet, "path");
+    const char* repo = arg_value_string(packet, "repo");
     if (!path) return ERR_BAD_ARGS;
     char* argv[] = {"git", "worktree", "remove", "--force", (char*)path, NULL};
-    return execve_cmd(packet, "git", argv, NULL);
+    return execve_cmd(packet, "git", argv, repo);
 }
 
 static int exec_self_budget_reallocate(OpPacketEx* packet) {
@@ -2613,6 +2664,40 @@ void ops_register_builtins(void) {
                 3.0f, 30.0f, 0.0f,
                 3, true, true);
 
+    /* Local deterministic embedder (in-memory, no HTTP service) */
+    register_op(OP_EMBED_LOCAL, "EMBED_LOCAL", "Deterministic int8[384] embedder in memory",
+                exec_embed_local, OP_EMBED_LOCAL, NULL,
+                OP_FLAG_SAFE | OP_FLAG_READONLY, 0,
+                1.0f, 50.0f, 0.0f,
+                3, true, true);
+
+    /* Mimic C-core expansion (owner design 2026-12-06) */
+    register_op(OP_SUGARTHRILL, "SUGARTHRILL", "allstartz memory: slot scan -> BrainCandidate[] (X,Y)",
+                exec_sugarthrill, OP_SUGARTHRILL, NULL,
+                OP_FLAG_SAFE | OP_FLAG_READONLY | OP_FLAG_MEMORY, 0,
+                1.0f, 80.0f, 0.0f,
+                3, true, true);
+    register_op(OP_BRAINCOUNT, "BRAINCOUNT", "radix-sort candidates + build sparse int8 nudge field",
+                exec_braincount, OP_BRAINCOUNT, NULL,
+                OP_FLAG_SAFE | OP_FLAG_READONLY | OP_FLAG_MEMORY, 0,
+                1.0f, 50.0f, 0.0f,
+                3, true, true);
+    register_op(OP_CHARGELOGIC, "CHARGELOGIC", "energy / KV-anchor / ring-history regulator",
+                exec_chargelogic, OP_CHARGELOGIC, NULL,
+                OP_FLAG_SAFE | OP_FLAG_MEMORY, 0,
+                1.0f, 10.0f, 128.0f,
+                3, true, true);
+    register_op(OP_VERIFY_STATE, "VERIFY_STATE", "target-state judge (gates momentum + experience write)",
+                exec_verify_state, OP_VERIFY_STATE, NULL,
+                OP_FLAG_SAFE | OP_FLAG_MEMORY, 0,
+                1.0f, 10.0f, 64.0f,
+                3, true, true);
+    register_op(OP_JOURNAL_APPEND, "JOURNAL_APPEND", "append-only WAL record (asz_hot.wal)",
+                exec_journal_append, OP_JOURNAL_APPEND, NULL,
+                OP_FLAG_DISK | OP_FLAG_SAFE, 0,
+                1.0f, 50.0f, 64.0f,
+                2, false, true);
+
     /* Pattern Execution */
     register_op(OP_EXECUTE_PATTERN, "EXECUTE_PATTERN", "Execute ActionBytes from a mesh slot",
                 exec_execute_pattern, OP_EXECUTE_PATTERN, NULL,
@@ -2661,7 +2746,10 @@ int ops_execute_chain(OpPacketEx* packets, size_t count, ExecContext* ctx) {
 
     /* Execute in sandbox context */
     for (size_t i = 0; i < count; i++) {
+        uint64_t t0 = ops_get_time_ns();
         int result = ops_execute(&packets[i]);
+        uint64_t dt = ops_get_time_ns() - t0;
+        ops_measure_accumulate(packets[i].opcode, dt);
         if (result != ERR_OK) {
             /* Rollback: discard worktree changes */
             if (borrowed_wt && ctx->sandbox_path[0]) {

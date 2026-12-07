@@ -1,0 +1,19 @@
+# Slot: de11c8fc657ff29ccded4b82
+## Domain
+ai
+
+## Invariant
+Memory Domain — MMap, Alloc, Free, Sync
+
+## Context
+- **build domain**: cannot free memory during compilation (race with linker).
+- **system domain**: cannot alloc while system exec is modifying process state.
+
+
+## Embedding
+AAAAAAH+AP8CAAAAAAABAAAAAAACAAAABAAAAAD/AAAB/gD/AP8A/wAAAQAAAAEAAP8A/wD9AgAAAAEAAAAA/wD/AQAA/wP/AAAAAAAAAAAB/gAAAf8B/wAAAAAAAAL/AAAC/wAAAgAAAAD/AAACAAD+AwAAAAEAAP8A/wD/AgAAAAD+AQABAAH9AAAA/wEAAP8BAAAAAP8DAAH/AP4G/gAAAQAAAAD+AQACAAAAAgABAAAAAQACAAD/AAAAAAAAAAAD/wAAA/4CAAD/AQAAAAAAAAAA/QAAAQAA+wL/AP8A/wD8APsAAAD/AP4A/gEAAAABAAEAAf0BAAH9AAACAAEAAP4AAAEAAgACAAD7AAAB/wAAAfwD/gH/AAADAAAAAAAAAAD/AP4AAAAAAAAA/gD/A/4AAAAAAgAAAAD+AAABAAD/AQABAAD9AAAAAAIAAQAAAAH/Av8A/wAAAAAD/wAAAP8WAAEAAfsBAAEAAf8A/wAAAAAAAAMAA/0B/wAA
+
+## Metadata
+- source: /tmp/opencode/domain_ai_full/specs-v2/domains/memory/PROCESS.md
+- weight: 1.00
+

@@ -2,8 +2,9 @@ package mcp
 
 import "strings"
 
-// ToolSchema определяет JSON Schema для инструмента, совместимый с OpenAI function calling
-// и MCP spec. Это решает проблему: модель не знает какие параметры нужны.
+// ToolSchema defines a tool's JSON Schema, compatible with OpenAI function
+// calling and the MCP spec. This solves the problem: the model does not know
+// which parameters a tool needs.
 type ToolSchema struct {
 	Name        string                 `json:"name"`
 	Description string                 `json:"description"`
@@ -11,8 +12,8 @@ type ToolSchema struct {
 	Group       string                 `json:"group,omitempty"`
 }
 
-// DefaultSchemas содержит схемы для всех реализованных инструментов.
-// Генерировано из анализа core/ops.c аргументов.
+// DefaultSchemas holds the schemas for all implemented tools.
+// Generated from analysis of the core/ops.c arguments.
 var DefaultSchemas = []ToolSchema{
 	// System Operations
 	{
@@ -318,9 +319,9 @@ var DefaultSchemas = []ToolSchema{
 					"type":        "string",
 					"description": "Make target name (e.g. 'all', 'mimic')",
 				},
-				"flags": map[string]interface{}{
+				"dir": map[string]interface{}{
 					"type":        "string",
-					"description": "Additional compiler flags",
+					"description": "Working directory (repo or worktree) for the build",
 				},
 			},
 		},
@@ -331,16 +332,20 @@ var DefaultSchemas = []ToolSchema{
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
-				"inputs": map[string]interface{}{
+				"objects": map[string]interface{}{
 					"type":        "string",
 					"description": "Object files or libraries to link (space-separated)",
 				},
-				"output": map[string]interface{}{
+				"target": map[string]interface{}{
 					"type":        "string",
 					"description": "Output file name",
 				},
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Working directory (repo or worktree) for the link",
+				},
 			},
-			"required": []string{"inputs", "output"},
+			"required": []string{"objects", "target"},
 		},
 	},
 	{
@@ -352,11 +357,6 @@ var DefaultSchemas = []ToolSchema{
 				"filter": map[string]interface{}{
 					"type":        "string",
 					"description": "Test name pattern (e.g. 'TestValidation')",
-				},
-				"timeout_ms": map[string]interface{}{
-					"type":        "integer",
-					"description": "Timeout in milliseconds. Default: 30000",
-					"default":     30000,
 				},
 				"dir": map[string]interface{}{
 					"type":        "string",
@@ -374,10 +374,6 @@ var DefaultSchemas = []ToolSchema{
 				"target": map[string]interface{}{
 					"type":        "string",
 					"description": "Deployment target (server, cluster, environment)",
-				},
-				"version": map[string]interface{}{
-					"type":        "string",
-					"description": "Version tag or commit hash to deploy",
 				},
 			},
 			"required": []string{"target"},
@@ -400,23 +396,225 @@ var DefaultSchemas = []ToolSchema{
 	// Git Operations
 	{
 		Name:        "GIT_STATUS",
-		Description: "Get git working tree status. Safe and readonly.",
+		Description: "Get git working tree status. Safe and readonly. Pass dir to run in a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
-			"type":       "object",
-			"properties": map[string]interface{}{},
+			"type": "object",
+			"properties": map[string]interface{}{
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
+				},
+			},
 		},
 	},
 	{
 		Name:        "GIT_DIFF",
-		Description: "Show git diff statistics. Safe and readonly.",
+		Description: "Show git diff --stat. Safe and readonly. Pass dir to diff a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
-			"type":       "object",
-			"properties": map[string]interface{}{},
+			"type": "object",
+			"properties": map[string]interface{}{
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
+				},
+			},
+		},
+	},
+	{
+		Name:        "GIT_CLONE",
+		Description: "Clone a repository (git clone <url> <path>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"url": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository URL to clone",
+				},
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Destination path",
+				},
+			},
+			"required": []string{"url"},
+		},
+	},
+	{
+		Name:        "GIT_INIT",
+		Description: "Initialize a git repository (git init <path>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Directory to initialize",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "GIT_FETCH",
+		Description: "Fetch from a remote (git fetch <remote>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"remote": map[string]interface{}{
+					"type":        "string",
+					"description": "Remote name (default origin)",
+					"default":     "origin",
+				},
+			},
+		},
+	},
+	{
+		Name:        "GIT_MERGE",
+		Description: "Merge a branch (git merge <branch>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "Branch name to merge",
+				},
+			},
+			"required": []string{"branch"},
+		},
+	},
+	{
+		Name:        "GIT_PUSH",
+		Description: "Push to a remote (git push <remote> <branch>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"remote": map[string]interface{}{
+					"type":        "string",
+					"description": "Remote name (default origin)",
+					"default":     "origin",
+				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "Branch name to push",
+				},
+			},
+		},
+	},
+	{
+		Name:        "GIT_REBASE",
+		Description: "Rebase onto a branch (git rebase <branch>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "Branch to rebase onto",
+				},
+			},
+			"required": []string{"branch"},
+		},
+	},
+	{
+		Name:        "GIT_RESET",
+		Description: "Reset to a target (git reset <target>). DANGEROUS: discards state.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"target": map[string]interface{}{
+					"type":        "string",
+					"description": "Commit or ref to reset to",
+				},
+			},
+			"required": []string{"target"},
+		},
+	},
+	{
+		Name:        "GIT_TAG",
+		Description: "Create a tag (git tag -a <name> -m <message>).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"name": map[string]interface{}{
+					"type":        "string",
+					"description": "Tag name",
+				},
+				"message": map[string]interface{}{
+					"type":        "string",
+					"description": "Annotated tag message",
+				},
+			},
+			"required": []string{"name"},
+		},
+	},
+
+	// File editing (in-place code changes)
+	{
+		Name:        "FILE_EDIT",
+		Description: "Edit a file in place: replace first occurrence of oldString with newString.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "File path (absolute or relative to server cwd / worktree)",
+				},
+				"oldString": map[string]interface{}{
+					"type":        "string",
+					"description": "Exact text to replace (first occurrence)",
+				},
+				"newString": map[string]interface{}{
+					"type":        "string",
+					"description": "Replacement text",
+				},
+			},
+			"required": []string{"path", "oldString"},
+		},
+	},
+	{
+		Name:        "FILE_INSERT",
+		Description: "Insert text into a file at a byte offset.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "File path",
+				},
+				"text": map[string]interface{}{
+					"type":        "string",
+					"description": "Text to insert",
+				},
+				"offset": map[string]interface{}{
+					"type":        "integer",
+					"description": "Byte offset to insert at",
+				},
+			},
+			"required": []string{"path", "text", "offset"},
+		},
+	},
+	{
+		Name:        "FILE_DELETE_RANGE",
+		Description: "Delete a byte range [start, end) from a file.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "File path",
+				},
+				"start": map[string]interface{}{
+					"type":        "integer",
+					"description": "Start byte offset",
+				},
+				"end": map[string]interface{}{
+					"type":        "integer",
+					"description": "End byte offset (exclusive)",
+				},
+			},
+			"required": []string{"path", "start", "end"},
 		},
 	},
 	{
 		Name:        "GIT_ADD",
-		Description: "Stage files for commit. If no path specified, stages all changes (git add -A).",
+		Description: "Stage files for commit. If no path specified, stages all changes (git add -A). Pass dir to run in a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -424,12 +622,16 @@ var DefaultSchemas = []ToolSchema{
 					"type":        "string",
 					"description": "File path to stage (optional, defaults to all)",
 				},
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
+				},
 			},
 		},
 	},
 	{
 		Name:        "GIT_COMMIT",
-		Description: "Create a git commit. DANGEROUS: creates history entry.",
+		Description: "Create a git commit. DANGEROUS: creates history entry. Pass dir to commit in a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -437,12 +639,17 @@ var DefaultSchemas = []ToolSchema{
 					"type":        "string",
 					"description": "Commit message",
 				},
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
+				},
 			},
+			"required": []string{"message"},
 		},
 	},
 	{
 		Name:        "GIT_CHECKOUT",
-		Description: "Switch to a branch or commit. DANGEROUS: can discard uncommitted changes.",
+		Description: "Switch to a branch or commit. DANGEROUS: can discard uncommitted changes. Pass dir to checkout in a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -450,19 +657,27 @@ var DefaultSchemas = []ToolSchema{
 					"type":        "string",
 					"description": "Branch name or commit hash to checkout",
 				},
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
+				},
 			},
 			"required": []string{"branch"},
 		},
 	},
 	{
 		Name:        "GIT_BRANCH",
-		Description: "Create or list branches. If name is specified, creates new branch.",
+		Description: "Create or list branches. If name is specified, creates new branch. Pass dir to work in a specific repo/worktree.",
 		InputSchema: map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
 				"name": map[string]interface{}{
 					"type":        "string",
 					"description": "New branch name (optional, lists branches if omitted)",
+				},
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository or worktree path (optional, defaults to server cwd)",
 				},
 			},
 		},
@@ -662,6 +877,21 @@ var DefaultSchemas = []ToolSchema{
 			"required": []string{"slot_id"},
 		},
 	},
+	{
+		Name:        "EMBED_LOCAL",
+		Group:       "mesh",
+		Description: "Compute a deterministic int8[384] embedding of text in-memory via C-core (no network, no external service). The same algorithm is used for domain slots and query vectors.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"text": map[string]interface{}{
+					"type":        "string",
+					"description": "Text to embed",
+				},
+			},
+			"required": []string{"text"},
+		},
+	},
 
 	// ── Auto-Apply Pattern ─────────────────────────────────────────────
 	{
@@ -839,6 +1069,245 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 
+	// ── Mesh storage (blob in git object DB) ──────────────────────────
+	{
+		Name:        "MESH_STORE",
+		Group:       "mesh",
+		Description: "Store a blob in the git object DB, returns SHA.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Blob content to store",
+				},
+			},
+			"required": []string{"data"},
+		},
+	},
+	{
+		Name:        "MESH_LOAD",
+		Group:       "mesh",
+		Description: "Load a blob from the git object DB by SHA.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"sha": map[string]interface{}{
+					"type":        "string",
+					"description": "Object SHA to load",
+				},
+			},
+			"required": []string{"sha"},
+		},
+	},
+
+	// ── MMAP (memory-map operations) ──────────────────────────────────
+	{
+		Name:        "MMAP_ALLOC",
+		Group:       "system",
+		Description: "Allocate an anonymous mmap region of given size.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"size": map[string]interface{}{
+					"type":        "integer",
+					"description": "Size in bytes",
+				},
+			},
+			"required": []string{"size"},
+		},
+	},
+	{
+		Name:        "MMAP_FREE",
+		Group:       "system",
+		Description: "Free a previously allocated mmap region.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"ptr": map[string]interface{}{
+					"type":        "integer",
+					"description": "Pointer value (as int) to the region",
+				},
+				"size": map[string]interface{}{
+					"type":        "integer",
+					"description": "Size of the region",
+				},
+			},
+			"required": []string{"ptr", "size"},
+		},
+	},
+	{
+		Name:        "MMAP_READ",
+		Group:       "system",
+		Description: "Read bytes from an mmap region at offset.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"ptr": map[string]interface{}{
+					"type":        "integer",
+					"description": "Pointer value",
+				},
+				"offset": map[string]interface{}{
+					"type":        "integer",
+					"description": "Byte offset",
+				},
+				"length": map[string]interface{}{
+					"type":        "integer",
+					"description": "Number of bytes to read",
+				},
+			},
+			"required": []string{"ptr", "offset", "length"},
+		},
+	},
+	{
+		Name:        "MMAP_WRITE",
+		Group:       "system",
+		Description: "Write data into an mmap region at offset.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"ptr": map[string]interface{}{
+					"type":        "integer",
+					"description": "Pointer value",
+				},
+				"offset": map[string]interface{}{
+					"type":        "integer",
+					"description": "Byte offset",
+				},
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Data to write",
+				},
+			},
+			"required": []string{"ptr", "offset", "data"},
+		},
+	},
+	{
+		Name:        "MMAP_SYNC",
+		Group:       "system",
+		Description: "Sync an mmap region to its backing (msync).",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"ptr": map[string]interface{}{
+					"type":        "integer",
+					"description": "Pointer value",
+				},
+				"size": map[string]interface{}{
+					"type":        "integer",
+					"description": "Size of the region",
+				},
+			},
+			"required": []string{"ptr", "size"},
+		},
+	},
+
+	// ── Compression / Crypto ──────────────────────────────────────────
+	{
+		Name:        "COMPRESS_GZIP",
+		Group:       "system",
+		Description: "Compress data with gzip.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Data to compress",
+				},
+			},
+			"required": []string{"data"},
+		},
+	},
+	{
+		Name:        "DECOMPRESS_GZIP",
+		Group:       "system",
+		Description: "Decompress gzip data.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Data to decompress",
+				},
+			},
+			"required": []string{"data"},
+		},
+	},
+	{
+		Name:        "ENCRYPT_AES",
+		Group:       "system",
+		Description: "Encrypt data with AES.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Data to encrypt",
+				},
+			},
+			"required": []string{"data"},
+		},
+	},
+	{
+		Name:        "DECRYPT_AES",
+		Group:       "system",
+		Description: "Decrypt AES data.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"data": map[string]interface{}{
+					"type":        "string",
+					"description": "Data to decrypt",
+				},
+			},
+			"required": []string{"data"},
+		},
+	},
+
+	// ── Worktree / Checkpoints (git worktree add/remove) ──────────────
+	{
+		Name:        "SELF_CHECKPOINT_CREATE",
+		Group:       "system",
+		Description: "Create a git worktree for a task context: git worktree add -b <branch> <path> run in <repo>. Native isolation: each task branch is a sandbox sharing the object store.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Worktree path (absolute or relative to base repo)",
+				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "New branch name to create in the worktree (optional; detached HEAD if omitted)",
+				},
+				"repo": map[string]interface{}{
+					"type":        "string",
+					"description": "Base repository path where the worktree is registered (optional; defaults to server cwd)",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "SELF_CHECKPOINT_RESTORE",
+		Group:       "system",
+		Description: "Remove a git worktree: git worktree remove --force <path>. Discards the task sandbox and its changes.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Worktree path to remove",
+				},
+				"repo": map[string]interface{}{
+					"type":        "string",
+					"description": "Base repository path that owns the worktree (optional; defaults to server cwd)",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+
 	// ── Plan Generation ────────────────────────────────────────────────
 	{
 		Name:        "PLAN_GENERATE",
@@ -860,9 +1329,69 @@ var DefaultSchemas = []ToolSchema{
 			"required": []string{"goal"},
 		},
 	},
+
+	// ── Head / Telemetry ──────────────────────────────────────────────
+	{
+		Name:        "HEAD_ADVISE",
+		Group:       "mesh",
+		Description: "Ask the head: best known move for the current step, retrieved from the proven mesh area (ranked by similarity*weight) plus a control prefix to place into model state before generation. The model decides where to go; the head accelerates only the known part. Known-only: if the best candidate's raw similarity is below min_similarity, the head returns unknown_step + candidates as context — it never invents a 'best' for a mismatched area.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"query": map[string]interface{}{
+					"type":        "string",
+					"description": "Current step or decision the model is about to make",
+				},
+				"topK": map[string]interface{}{
+					"type":        "integer",
+					"description": "Number of candidate moves to consider (1-10, default 3)",
+					"default":     3,
+				},
+				"min_similarity": map[string]interface{}{
+					"type":        "number",
+					"description": "Raw-similarity acceptance floor for a known area (default 0.45). Weighted score alone must not promote a mismatched slot.",
+					"default":     0.45,
+				},
+			},
+			"required": []string{"query"},
+		},
+	},
+	{
+		Name:        "SUGARTHRILL",
+		Group:       "mesh",
+		Description: "Allstartz memory scan (C-core OP_SUGARTHRILL, 0xC6): mmap-mount a slots.bin (MCSK) memory, embed the query text to int8[384], cosine-scan every slot (weighted sim*weight, big-endian weights) and return the top-k BrainCandidates — slot index, raw score, sugar boost, int8 bias, VERIFIED flag, and a text snippet. This is the fast known-area lookup over the compiled C-core mesh, the substrate the head reasons on. Read-only and safe. Token mapping is deliberately left unmapped (token_id=-1): slot-sugar -> vocabulary-token binding belongs to the colibri tokenizer adapter layer, not the C core.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"slots_path": map[string]interface{}{
+					"type":        "string",
+					"description": "Path to slots.bin (MCSK memory-mapped C-core mesh, e.g. data/mesh/slots.bin)",
+				},
+				"text": map[string]interface{}{
+					"type":        "string",
+					"description": "Query text to embed and scan the mesh for",
+				},
+				"topk": map[string]interface{}{
+					"type":        "integer",
+					"description": "Max candidates to return (1-64, default 5; cosine_scan caps at 64)",
+					"default":     5,
+				},
+			},
+			"required": []string{"slots_path", "text"},
+		},
+	},
+	{
+		Name:        "OPS_STATUS",
+		Group:       "system",
+		Description: "Runtime-measured per-op wall time profile (real energy). Lines: NAME runs avg_ns max_ns. Safe and readonly.",
+		InputSchema: map[string]interface{}{
+			"type":       "object",
+			"properties": map[string]interface{}{},
+		},
+	},
 }
 
-// SchemaMap быстрый lookup по имени инструмента
+// SchemaMap is a fast lookup by tool name.
 var SchemaMap map[string]ToolSchema
 
 func init() {
