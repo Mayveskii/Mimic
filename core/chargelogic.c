@@ -22,9 +22,11 @@ static int64_t cl_arg_int(const OpPacketEx* p, const char* k, int64_t def) {
     return def;
 }
 static double cl_arg_flt(const OpPacketEx* p, const char* k, double def) {
-    for (uint32_t i = 0; i < p->arg_count; i++)
-        if (p->args[i].type == ARG_TYPE_FLOAT && strcmp(p->args[i].key, k) == 0)
-            return p->args[i].value.f;
+    for (uint32_t i = 0; i < p->arg_count; i++) {
+        if (strcmp(p->args[i].key, k) != 0) continue;
+        if (p->args[i].type == ARG_TYPE_FLOAT) return p->args[i].value.f;
+        if (p->args[i].type == ARG_TYPE_INT)   return (double)p->args[i].value.i;
+    }
     return def;
 }
 static const void* cl_arg_blob(const OpPacketEx* p, const char* k, size_t* sz) {

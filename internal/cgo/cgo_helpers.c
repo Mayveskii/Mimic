@@ -33,6 +33,14 @@ void cgo_set_arg_bool(OpPacketEx* p, size_t idx, const char* key, int value) {
     p->args[idx].value.b = (value != 0);
 }
 
+void cgo_set_arg_float(OpPacketEx* p, size_t idx, const char* key, double value) {
+    if (!p || idx >= MAX_ARGS) return;
+    strncpy(p->args[idx].key, key, sizeof(p->args[idx].key) - 1);
+    p->args[idx].key[sizeof(p->args[idx].key) - 1] = '\0';
+    p->args[idx].type = ARG_TYPE_FLOAT;
+    p->args[idx].value.f = (float)value;
+}
+
 void cgo_finalize_packet(OpPacketEx* p) {
     if (!p) return;
     uint32_t count = 0;

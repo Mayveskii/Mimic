@@ -1357,6 +1357,48 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 	{
+		Name:        "VERIFY_STATE",
+		Group:       "mesh",
+		Description: "Target-state judge (C-core OP_VERIFY_STATE, 0xC9): compares the token the model actually emitted for a step against the token the known path expected, and returns a verdict (EXACT/SOFT_HIT/REJECT) plus reward_delta — the starweight change that gates momentum and experience writes. Call it after each step taken along (or away from) a known path: precise completion reinforces the path, divergence gently penalizes it. Reasoning stays with the model; this only charges the ledger. With slots_path (compiled mesh, MCSK) and sugar_path (file-backed runtime sugar), the charge PERSISTS across calls (ADR-0014): SUGARTHRILL/HEAD_ADVISE read the same sugar on the next query, so today's verified step steers tomorrow's known-path ranking. Without the paths the judge is a pure in-memory scalar verdict.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"emitted_token": map[string]interface{}{
+					"type":        "integer",
+					"description": "Token the model actually emitted for this step (-1 if none)",
+				},
+				"expected_token": map[string]interface{}{
+					"type":        "integer",
+					"description": "Token the known-path step expected (-1 for no expectation)",
+				},
+				"matched_slot_idx": map[string]interface{}{
+					"type":        "integer",
+					"description": "Mesh slot index the step matched; the starweight is charged here (-1 for none)",
+					"default":     -1,
+				},
+				"step_id": map[string]interface{}{
+					"type":        "integer",
+					"description": "Step ordinal within the trajectory",
+					"default":     0,
+				},
+				"model_logprob": map[string]interface{}{
+					"type":        "number",
+					"description": "Model log-probability/confidence of the emitted token, clamped to [0,1] (default 0)",
+					"default":     0.0,
+				},
+				"slots_path": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional: path to slots.bin (MCSK compiled mesh). With it, the verdict charges starweight on the matched slot instead of staying a scalar judgment.",
+				},
+				"sugar_path": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional (requires slots_path): path to the file-backed runtime sugar array (float[slot_count], created zeroed on first charge). The charge persists across calls and SUGARTHRILL sees it via its own sugar_path arg.",
+				},
+			},
+			"required": []string{"emitted_token", "expected_token"},
+		},
+	},
+	{
 		Name:        "SUGARTHRILL",
 		Group:       "mesh",
 		Description: "Allstartz memory scan (C-core OP_SUGARTHRILL, 0xC6): mmap-mount a slots.bin (MCSK) memory, embed the query text to int8[384], cosine-scan every slot (weighted sim*weight, big-endian weights) and return the top-k BrainCandidates — slot index, raw score, sugar boost, int8 bias, VERIFIED flag, and a text snippet. This is the fast known-area lookup over the compiled C-core mesh, the substrate the head reasons on. Read-only and safe. Token mapping is deliberately left unmapped (token_id=-1): slot-sugar -> vocabulary-token binding belongs to the colibri tokenizer adapter layer, not the C core.",
@@ -1375,6 +1417,10 @@ var DefaultSchemas = []ToolSchema{
 					"type":        "integer",
 					"description": "Max candidates to return (1-64, default 5; cosine_scan caps at 64)",
 					"default":     5,
+				},
+				"sugar_path": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional: path to the file-backed runtime sugar array written by VERIFY_STATE charges (ADR-0014). When present and large enough, candidates carry the persisted sugar_boost — the scan steers by today's verified experience.",
 				},
 			},
 			"required": []string{"slots_path", "text"},
