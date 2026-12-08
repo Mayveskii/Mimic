@@ -781,6 +781,163 @@ static void test_mesh_guard_ops(void){
     printf("PASS: mesh_guard_ops (MESH_QUERY ERR_NOT_INIT + arg guard, EXECUTE_PATTERN arg guard, MESH_STORE/LOAD git-object roundtrip sha %s...)\n", sha);
 }
 
+/* P6 doubling: mmap roundtrip (after the ptr-result fix), hash known vectors,
+ * gzip magic + guard (after the temp-file fix), journal durability across
+ * reopen (O_APPEND), energy chain accounting. */
+static void test_utility_ops_expanded(void){
+    ops_init(); ops_register_builtins();
+
+    /* MMAP: alloc -> ptr in result -> write -> read back -> sync -> free */
+    OpPacketEx a; ops_packet_init(&a, OP_MMAP_ALLOC);
+    ops_packet_set_int(&a, "size", 4096);
+    assert(ops_execute(&a) == ERR_OK);
+    assert(a.result_len > 0);
+    long long ptr = strtoll(a.result, NULL, 10);
+    assert(ptr != 0);
+    OpPacketEx g0; ops_packet_init(&g0, OP_MMAP_ALLOC);
+    ops_packet_set_int(&g0, "size", 0);
+    assert(ops_execute(&g0) == ERR_BAD_ARGS);            /* guard */
+    OpPacketEx w; ops_packet_init(&w, OP_MMAP_WRITE);
+    ops_packet_set_int(&w, "ptr", ptr);
+    ops_packet_set_int(&w, "offset", 0);
+    ops_packet_set_string(&w, "data", "hello-mmap");
+    assert(ops_execute(&w) == ERR_OK);
+    OpPacketEx rd; ops_packet_init(&rd, OP_MMAP_READ);
+    ops_packet_set_int(&rd, "ptr", ptr);
+    ops_packet_set_int(&rd, "offset", 0);
+    ops_packet_set_int(&rd, "length", 10);
+    assert(ops_execute(&rd) == ERR_OK);
+    assert(strncmp(rd.result, "hello-mmap", 10) == 0);   /* roundtrip */
+    OpPacketEx sy; ops_packet_init(&sy, OP_MMAP_SYNC);
+    ops_packet_set_int(&sy, "ptr", ptr);
+    ops_packet_set_int(&sy, "size", 4096);
+    assert(ops_execute(&sy) == ERR_OK);
+    OpPacketEx fr; ops_packet_init(&fr, OP_MMAP_FREE);
+    ops_packet_set_int(&fr, "ptr", ptr);
+    ops_packet_set_int(&fr, "size", 4096);
+    assert(ops_execute(&fr) == ERR_OK);
+
+    /* HASH: standard known vectors (facts, not inventions) */
+    OpPacketEx h; ops_packet_init(&h, OP_HASH_SHA256);
+    ops_packet_set_string(&h, "data", "abc");
+    assert(ops_execute(&h) == ERR_OK);
+    assert(strcmp(h.result, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
+    OpPacketEx h2; ops_packet_init(&h2, OP_HASH_MD5);
+    ops_packet_set_string(&h2, "data", "abc");
+    assert(ops_execute(&h2) == ERR_OK);
+    assert(strcmp(h2.result, "900150983cd24fb0d6963f7d28e17f72") == 0);
+    OpPacketEx h3; ops_packet_init(&h3, OP_HASH_SHA256);
+    ops_packet_set_string(&h3, "data", "");
+    assert(ops_execute(&h3) == ERR_OK);
+    assert(strcmp(h3.result, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
+    OpPacketEx h4; ops_packet_init(&h4, OP_HASH_MD5);
+    ops_packet_set_string(&h4, "data", "");
+    assert(ops_execute(&h4) == ERR_OK);
+    assert(strcmp(h4.result, "d41d8cd98f00b204e9800998ecf8427e") == 0);
+
+    /* COMPRESS: gzip magic after the temp-file fix; decompress guard.
+     * (Faithful binary roundtrip needs a blob arg — string args truncate at
+     * NUL; documented in ops.c.) */
+    OpPacketEx cp; ops_packet_init(&cp, OP_COMPRESS_GZIP);
+    ops_packet_set_string(&cp, "data", "mimic utility coverage 0123456789 abcdefghijklmnopqrstuvwxyz");
+    assert(ops_execute(&cp) == ERR_OK);
+    assert(cp.result_len >= 10);
+    assert((unsigned char)cp.result[0] == 0x1f && (unsigned char)cp.result[1] == 0x8b);
+    OpPacketEx dc; ops_packet_init(&dc, OP_DECOMPRESS_GZIP);
+    assert(ops_execute(&dc) == ERR_BAD_ARGS);            /* guard: no data */
+
+    /* JOURNAL: durability across reopen — 2 records session 1 + 1 session 2 */
+    const char* wal2 = "/tmp/mimic_test_wal_reopen.bin";
+    unlink(wal2);
+    MimicJournal j1;
+    assert(mimic_journal_open(&j1, wal2) == ERR_OK);
+    MimicWalRecord rec; memset(&rec, 0, sizeof rec);
+    rec.record_type = MIMIC_WAL_VERIFY_HIT; rec.token_id = 42; rec.slot_idx = 3;
+    rec.sugar_delta = 0.08f; rec.confidence = 0.9f; rec.step_id = 7;
+    rec.timestamp_us = 123456; rec.context_hash = 0xDEADBEEFu;
+    assert(mimic_journal_append(&j1, &rec) == ERR_OK);
+    assert(mimic_journal_append(&j1, &rec) == ERR_OK);
+    assert(mimic_journal_flush(&j1) == ERR_OK);
+    mimic_journal_close(&j1);
+    MimicJournal j2;
+    assert(mimic_journal_open(&j2, wal2) == ERR_OK);     /* reopen: O_APPEND keeps session 1 */
+    rec.step_id = 8;
+    assert(mimic_journal_append(&j2, &rec) == ERR_OK);
+    assert(mimic_journal_flush(&j2) == ERR_OK);
+    mimic_journal_close(&j2);
+    FILE* f2 = fopen(wal2, "rb"); assert(f2 != NULL);
+    MimicWalRecord r2;
+    int nrec = 0;
+    while (fread(&r2, 64, 1, f2) == 1){
+        assert(r2.magic == MIMIC_WAL_MAGIC && r2.version == MIMIC_WAL_VERSION);
+        nrec++;
+    }
+    fclose(f2);
+    assert(nrec == 3);                                   /* both sessions durable */
+    unlink(wal2);
+
+    /* ENERGY: chain accounting — low budget invalid, enough budget valid+energy */
+    ExecContext ctx_lo = {0};
+    ctx_lo.session_budget_tokens = 1.0f;
+    ctx_lo.session_budget_time_ms = 1000000.0f;
+    OpPacketEx p1; ops_packet_init(&p1, OP_SYS_DIR_CREATE);
+    ops_packet_set_string(&p1, "path", "/tmp/mimic_energy_test");
+    ValidationResult vr_lo = ops_validate_chain(&p1, 1, &ctx_lo);
+    assert(!vr_lo.is_valid && vr_lo.error_code == ERR_ENERGY_OVERFLOW);
+    ExecContext ctx_hi = {0};
+    ctx_hi.session_budget_tokens = 1000.0f;
+    ctx_hi.session_budget_time_ms = 1000000.0f;
+    ValidationResult vr_hi = ops_validate_chain(&p1, 1, &ctx_hi);
+    assert(vr_hi.is_valid);
+    assert(vr_hi.total_energy > 0.0f);
+
+    printf("PASS: utility_ops_expanded (mmap roundtrip+guards, sha256/md5 known vectors, gzip magic+guard, journal 3-record durability across reopen, energy chain accounting)\n");
+}
+
+/* P6: embed determinism + self-checkpoint worktree roundtrip. */
+static void test_embed_checkpoint(void){
+    ops_init(); ops_register_builtins();
+
+    /* EMBED_LOCAL: deterministic in-memory embedder — same text, same vector */
+    OpPacketEx e1; ops_packet_init(&e1, OP_EMBED_LOCAL);
+    ops_packet_set_string(&e1, "text", "atomic file replacement pattern");
+    assert(ops_execute(&e1) == ERR_OK);
+    assert(strstr(e1.result, "\"dim\":") != NULL);
+    OpPacketEx e2; ops_packet_init(&e2, OP_EMBED_LOCAL);
+    ops_packet_set_string(&e2, "text", "atomic file replacement pattern");
+    assert(ops_execute(&e2) == ERR_OK);
+    assert(strcmp(e1.result, e2.result) == 0);              /* deterministic */
+    OpPacketEx e3; ops_packet_init(&e3, OP_EMBED_LOCAL);
+    ops_packet_set_string(&e3, "text", "completely different domain text about kubernetes");
+    assert(ops_execute(&e3) == ERR_OK);
+    assert(strcmp(e1.result, e3.result) != 0);              /* different text -> different vector */
+
+    /* SELF_CHECKPOINT: worktree create/restore roundtrip on a tmp repo */
+    const char* repo = "/tmp/mimic_test_ckpt_repo";
+    char wtpath[256];
+    snprintf(wtpath, sizeof wtpath, "%s_wt", repo);
+    char cmd[600];
+    snprintf(cmd, sizeof cmd,
+        "rm -rf %s %s && mkdir -p %s && cd %s && git init -q && git config user.email t@t.t && "
+        "git config user.name t && echo x > f && git add -A && git commit -qm init", repo, wtpath, repo, repo);
+    assert(system(cmd) == 0);
+    OpPacketEx cc; ops_packet_init(&cc, OP_SELF_CHECKPOINT_CREATE);
+    ops_packet_set_string(&cc, "path", wtpath);
+    ops_packet_set_string(&cc, "branch", "ckpt/test");
+    ops_packet_set_string(&cc, "repo", repo);
+    assert(ops_execute(&cc) == ERR_OK);
+    struct stat stt;
+    assert(stat(wtpath, &stt) == 0);                        /* worktree created */
+    OpPacketEx rr; ops_packet_init(&rr, OP_SELF_CHECKPOINT_RESTORE);
+    ops_packet_set_string(&rr, "path", wtpath);
+    ops_packet_set_string(&rr, "repo", repo);
+    assert(ops_execute(&rr) == ERR_OK);
+    assert(stat(wtpath, &stt) != 0);                        /* restored (removed) */
+    system("rm -rf /tmp/mimic_test_ckpt_repo /tmp/mimic_test_ckpt_repo_wt");
+
+    printf("PASS: embed_checkpoint (embed determinism same/different text, self-checkpoint worktree create+restore roundtrip)\n");
+}
+
 static void test_journal_wal(void){
     const char* wal="/tmp/mimic_test_wal.bin";
     unlink(wal);
@@ -894,6 +1051,8 @@ int main(void) {
     test_verify_charge_persist();
     test_agent_bundle();
     test_mesh_guard_ops();
+    test_utility_ops_expanded();
+    test_embed_checkpoint();
     test_journal_wal();
     test_exec_opcodes();
     printf("\nAll tests passed.\n");

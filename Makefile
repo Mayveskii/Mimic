@@ -50,6 +50,10 @@ gatedog-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/gatedog_runner core/gatedog.c -Lcore -lcore -lm -lcrypto
 	./core/gatedog_runner
 
+matrixdog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/matrixdog_runner core/matrixdog.c -Lcore -lcore -lm -lcrypto
+	./core/matrixdog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================

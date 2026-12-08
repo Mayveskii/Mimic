@@ -1045,7 +1045,12 @@ static int exec_mmap_alloc(OpPacketEx* packet) {
     if (size <= 0) return ERR_BAD_ARGS;
     void* ptr = ops_mmap_alloc((size_t)size);
     if (!ptr) return ERR_EXEC_FAIL;
-    /* Return pointer via result slot (simplified) */
+    /* Return the pointer as decimal text — MMAP_WRITE/READ/SYNC/FREE take it
+     * back via the "ptr" arg. The comment said "return pointer via result
+     * slot" but the slot was never written, so the alloc->roundtrip was
+     * impossible (found while expanding test coverage, 2026-12-09). */
+    snprintf(packet->result, sizeof(packet->result), "%lld", (long long)(uintptr_t)ptr);
+    packet->result_len = strlen(packet->result);
     return ERR_OK;
 }
 
@@ -1790,15 +1795,43 @@ static int exec_mesh_load(OpPacketEx* packet) {
 static int exec_compress_gzip(OpPacketEx* packet) {
     const char* data = arg_value_string(packet, "data");
     if (!data) return ERR_BAD_ARGS;
-    char* argv[] = {"gzip", "-c", NULL};
-    return execve_cmd(packet, "gzip", argv, NULL);
+    /* data was read but never handed to gzip (argv had no input file: gzip
+     * blocked on the inherited stdin). Temp-file pattern, same as
+     * exec_mesh_store (found while expanding test coverage, 2026-12-09).
+     * Caveat: gzip output is binary; execve_capture keeps the raw bytes with
+     * result_len, but string args truncate at NUL — a faithful roundtrip
+     * needs a blob arg (future work). */
+    char tmpfile[] = "/tmp/mimic-gzip-XXXXXX";
+    int fd = mkstemp(tmpfile);
+    if (fd < 0) return ERR_EXEC_FAIL;
+    size_t dlen = strlen(data);
+    if (write(fd, data, dlen) != (ssize_t)dlen) {
+        close(fd); unlink(tmpfile); return ERR_EXEC_FAIL;
+    }
+    close(fd);
+    char* argv[] = {"gzip", "-c", tmpfile, NULL};
+    int rc = execve_cmd(packet, "gzip", argv, NULL);
+    unlink(tmpfile);
+    return rc;
 }
 
 static int exec_decompress_gzip(OpPacketEx* packet) {
     const char* data = arg_value_string(packet, "data");
     if (!data) return ERR_BAD_ARGS;
-    char* argv[] = {"gzip", "-d", "-c", NULL};
-    return execve_cmd(packet, "gzip", argv, NULL);
+    /* temp-file pattern as in exec_compress_gzip (2026-12-09 fix note above);
+     * string args truncate binary at NUL — blob arg is the faithful fix. */
+    char tmpfile[] = "/tmp/mimic-gunzip-XXXXXX";
+    int fd = mkstemp(tmpfile);
+    if (fd < 0) return ERR_EXEC_FAIL;
+    size_t dlen = strlen(data);
+    if (write(fd, data, dlen) != (ssize_t)dlen) {
+        close(fd); unlink(tmpfile); return ERR_EXEC_FAIL;
+    }
+    close(fd);
+    char* argv[] = {"gzip", "-d", "-c", tmpfile, NULL};
+    int rc = execve_cmd(packet, "gzip", argv, NULL);
+    unlink(tmpfile);
+    return rc;
 }
 
 static int exec_encrypt_aes(OpPacketEx* packet) {
