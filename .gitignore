@@ -48,7 +48,8 @@ bin/mimic.js
 # Build artifacts (C core)
 core/*.o
 core/*.a
-core/test_runner
+# C test runners (suite + dog family build artifacts)
+core/*_runner
 
 # Workspace db
 .mimic/
