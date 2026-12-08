@@ -38,6 +38,14 @@ taskdog-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/taskdog_runner core/taskdog.c -Lcore -lcore -lm -lcrypto
 	./core/taskdog_runner
 
+griddog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/griddog_runner core/griddog.c -Lcore -lcore -lm -lcrypto
+	./core/griddog_runner
+
+domaindog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/domaindog_runner core/domaindog.c -Lcore -lcore -lm -lcrypto
+	./core/domaindog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================
