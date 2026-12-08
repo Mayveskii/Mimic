@@ -541,6 +541,34 @@ static void test_verify_state(void){
     printf("PASS: verify_state (EXACT/SOFT_HIT/REJECT)\n");
 }
 
+/* verify→charge loop (one test, dogfood): mimic_verify_state with a mount
+ * auto-feeds starweight, so a precise completion (emitted==expected known-path
+ * top-1) raises the slot's sugar, and a diverged completion lowers it. This is
+ * the continuous-mimicry cycle: the precise path is reinforced, the tangent is
+ * penalized — the model keeps reasoning, only its path is made faster/precise. */
+static void test_verify_charge_loop(void){
+    static uint8_t buf[MIMIC_HEADER_LEN + 3*MIMIC_SLOT_STRIDE + 32];
+    size_t blen=build_synthetic_slots(buf,sizeof buf,3);
+    assert(blen>0);
+    AllstartzMount mnt; memset(&mnt,0,sizeof mnt);
+    float sugar[3]={0};
+    assert(allstartz_mount(&mnt,buf,blen,sugar)==ERR_OK);
+    /* precise completion: emitted == known-path top-1 -> EXACT -> charge rises */
+    MimicVerifyPacket v; memset(&v,0,sizeof v);
+    v.emitted_token=42; v.expected_token=42; v.matched_slot_idx=0; v.model_logprob=1.0f;
+    assert(mimic_verify_state(&v,NULL,&mnt)==ERR_OK);   /* mnt -> auto starweight */
+    assert(v.verdict==MIMIC_VERDICT_EXACT && v.reward_delta>0.07f);
+    assert(sugar[0]>0.0f);                              /* precise path reinforced */
+    /* diverged completion: emitted != expected -> REJECT -> charge falls */
+    MimicVerifyPacket v2; memset(&v2,0,sizeof v2);
+    v2.emitted_token=99; v2.expected_token=42; v2.matched_slot_idx=1; v2.model_logprob=0.5f;
+    assert(mimic_verify_state(&v2,NULL,&mnt)==ERR_OK);
+    assert(v2.verdict==MIMIC_VERDICT_REJECT && v2.reward_delta<0.0f);
+    assert(sugar[1]<0.0f);                              /* tangent penalized */
+    printf("PASS: verify_charge_loop (precise sugar0=%.3f rises, diverged sugar1=%.3f falls)\n",
+           sugar[0], sugar[1]);
+}
+
 static void test_journal_wal(void){
     const char* wal="/tmp/mimic_test_wal.bin";
     unlink(wal);
@@ -650,6 +678,7 @@ int main(void) {
     test_starweight();
     test_chargelogic();
     test_verify_state();
+    test_verify_charge_loop();
     test_journal_wal();
     test_exec_opcodes();
     printf("\nAll tests passed.\n");
