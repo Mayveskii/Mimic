@@ -86,7 +86,7 @@ static int execve_capture(const char* file, char* const argv[], const char* cwd,
     return ERR_EXEC_FAIL;
 }
 
-static int execve_cmd(OpPacketEx* packet, const char* file, char* const argv[], const char* cwd) {
+int execve_cmd(OpPacketEx* packet, const char* file, char* const argv[], const char* cwd) {
     size_t n = 0;
     int rc = execve_capture(file, argv, cwd, packet->result, sizeof(packet->result), &n);
     packet->result_len = n;
@@ -595,6 +595,10 @@ static const struct { OpCode code; const char* name; } g_opcode_names[] = {
     { OP_CHARGELOGIC, "CHARGELOGIC" },
     { OP_VERIFY_STATE, "VERIFY_STATE" },
     { OP_JOURNAL_APPEND, "JOURNAL_APPEND" },
+    { OP_PREFIX_LEDGER, "PREFIX_LEDGER" },
+    { OP_TASK_LEDGER, "TASK_LEDGER" },
+    { OP_GIT_WORKTREE, "GIT_WORKTREE" },
+    { OP_GIT_PATCH, "GIT_PATCH" },
     { OP_EXECUTE_PATTERN, "EXECUTE_PATTERN" },
     { OP_MAX, NULL }
 };
@@ -2697,6 +2701,28 @@ void ops_register_builtins(void) {
                 OP_FLAG_DISK | OP_FLAG_SAFE, 0,
                 1.0f, 50.0f, 64.0f,
                 2, false, true);
+
+    /* Agent bundle (ADR-0015) */
+    register_op(OP_PREFIX_LEDGER, "PREFIX_LEDGER", "prefix/TTFT accounting ledger (agent bundle)",
+                exec_prefix_ledger, OP_PREFIX_LEDGER, NULL,
+                OP_FLAG_SAFE | OP_FLAG_MEMORY | OP_FLAG_DISK, 0,
+                1.0f, 10.0f, 64.0f,
+                3, true, true);
+    register_op(OP_TASK_LEDGER, "TASK_LEDGER", "task lifecycle ledger (begin/step/end/stats)",
+                exec_task_ledger, OP_TASK_LEDGER, NULL,
+                OP_FLAG_SAFE | OP_FLAG_MEMORY | OP_FLAG_DISK, 0,
+                1.0f, 10.0f, 64.0f,
+                3, true, true);
+    register_op(OP_GIT_WORKTREE, "GIT_WORKTREE", "git worktree add/list/remove (agent bundle)",
+                exec_git_worktree, OP_GIT_WORKTREE, NULL,
+                OP_FLAG_SAFE | OP_FLAG_DISK, 0,
+                2.0f, 100.0f, 0.0f,
+                2, true, false);
+    register_op(OP_GIT_PATCH, "GIT_PATCH", "git format-patch / apply / --check (agent bundle)",
+                exec_git_patch, OP_GIT_PATCH, NULL,
+                OP_FLAG_SAFE | OP_FLAG_DISK, 0,
+                2.0f, 100.0f, 0.0f,
+                2, true, false);
 
     /* Pattern Execution */
     register_op(OP_EXECUTE_PATTERN, "EXECUTE_PATTERN", "Execute ActionBytes from a mesh slot",

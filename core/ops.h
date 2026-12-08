@@ -187,6 +187,12 @@ typedef enum {
     OP_VERIFY_STATE   = 0xC9,  /* target-state judge (gates momentum + experience write) */
     OP_JOURNAL_APPEND = 0xCA,  /* append-only WAL record (asz_hot.wal) */
 
+    /* Agent bundle (owner design 2026-12-08; ADR-0015) */
+    OP_PREFIX_LEDGER = 0xCB,  /* prefix/TTFT accounting (the overdog chain live) */
+    OP_TASK_LEDGER   = 0xCC,  /* task lifecycle ledger (begin/step/end/stats) */
+    OP_GIT_WORKTREE  = 0xCD,  /* git worktree add/list/remove (native) */
+    OP_GIT_PATCH     = 0xCE,  /* git format-patch / apply / --check (native) */
+
     /* Pattern Execution (0xD0-0xDF) */
     OP_EXECUTE_PATTERN = 0xD0,
 
@@ -540,6 +546,13 @@ int   exec_chargelogic(OpPacketEx* packet);
 int mimic_verify_state(MimicVerifyPacket* vpkt, const NudgeFieldView* view,
                        AllstartzMount* mnt);
 int exec_verify_state(OpPacketEx* packet);
+
+/* agent bundle (ADR-0015) */
+int execve_cmd(OpPacketEx* packet, const char* file, char* const argv[], const char* cwd);
+int exec_prefix_ledger(OpPacketEx* packet);
+int exec_task_ledger(OpPacketEx* packet);
+int exec_git_worktree(OpPacketEx* packet);
+int exec_git_patch(OpPacketEx* packet);
 
 /* --- journal_op.c API --- */
 typedef struct {

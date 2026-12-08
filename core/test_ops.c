@@ -640,6 +640,99 @@ static void test_verify_charge_persist(void){
     printf("PASS: verify_charge_persist (EXACT 0.08 persisted across calls, REJECT penalized slot1, SUGARTHRILL sees sugar 0.080 on slot0)\n");
 }
 
+/* ADR-0015: the agent bundle — prefix ledger (the overdog numbers live as an
+ * op), task lifecycle ledger, native git worktree + patch. */
+static void test_agent_bundle(void){
+    ops_init(); ops_register_builtins();
+
+    /* PREFIX_LEDGER: the owner's UI shape — prefix 4300, request 4964/4300
+     * -> new 664, ratio 7.48x at the measured 43.78 ms/token */
+    const char* pl = "/tmp/mimic_test_prefix_ledger.txt";
+    unlink(pl);
+    OpPacketEx p; ops_packet_init(&p, OP_PREFIX_LEDGER);
+    ops_packet_set_string(&p, "path", pl);
+    ops_packet_set_int(&p, "mode", 0);
+    ops_packet_set_int(&p, "prefix_tokens", 4300);
+    assert(ops_execute(&p) == ERR_OK);
+    assert(strstr(p.result, "\"mode\":\"register\"") != NULL);
+
+    OpPacketEx p2; ops_packet_init(&p2, OP_PREFIX_LEDGER);
+    ops_packet_set_string(&p2, "path", pl);
+    ops_packet_set_int(&p2, "mode", 1);
+    ops_packet_set_int(&p2, "prompt_tokens", 4964);
+    ops_packet_set_int(&p2, "hit_tokens", 4300);
+    assert(ops_execute(&p2) == ERR_OK);
+    assert(strstr(p2.result, "\"new_tokens\":664") != NULL);
+
+    OpPacketEx p3; ops_packet_init(&p3, OP_PREFIX_LEDGER);
+    ops_packet_set_string(&p3, "path", pl);
+    ops_packet_set_int(&p3, "mode", 2);
+    OpArg* fr = &p3.args[p3.arg_count++]; strncpy(fr->key, "rate_ms", sizeof(fr->key)-1);
+    fr->type = ARG_TYPE_FLOAT; fr->value.f = 43.78f;
+    assert(ops_execute(&p3) == ERR_OK);
+    assert(strstr(p3.result, "\"ratio\":7.48") != NULL);      /* 4964/664 = 7.476 */
+    assert(strstr(p3.result, "\"reuse_pct\":86.6") != NULL);  /* 4300/4964 */
+    assert(strstr(p3.result, "\"ttft_full_s\":217.32") != NULL);
+    unlink(pl);
+
+    /* TASK_LEDGER: begin(1,5) + 3 EXACT + 1 REJECT + end(solved) -> stats */
+    const char* tl = "/tmp/mimic_test_task_ledger.txt";
+    unlink(tl);
+    struct { int mode; const char* task; int v; } entries[6] = {
+        {0, "t1", 5}, {1, "t1", 2}, {1, "t1", 2}, {1, "t1", 2}, {1, "t1", 0}, {2, "t1", 1}
+    };
+    for (int i = 0; i < 6; i++){
+        OpPacketEx t; ops_packet_init(&t, OP_TASK_LEDGER);
+        ops_packet_set_string(&t, "path", tl);
+        ops_packet_set_int(&t, "mode", entries[i].mode);
+        ops_packet_set_string(&t, "task", entries[i].task);
+        if (entries[i].mode == 0) ops_packet_set_int(&t, "steps", entries[i].v);
+        if (entries[i].mode == 1) ops_packet_set_int(&t, "verdict", entries[i].v);
+        if (entries[i].mode == 2) ops_packet_set_int(&t, "solved", entries[i].v);
+        assert(ops_execute(&t) == ERR_OK);
+    }
+    OpPacketEx ts; ops_packet_init(&ts, OP_TASK_LEDGER);
+    ops_packet_set_string(&ts, "path", tl);
+    ops_packet_set_int(&ts, "mode", 3);
+    assert(ops_execute(&ts) == ERR_OK);
+    assert(strstr(ts.result, "\"tasks\":1") != NULL);
+    assert(strstr(ts.result, "\"solved\":1") != NULL);
+    assert(strstr(ts.result, "\"steps\":4") != NULL);
+    assert(strstr(ts.result, "\"exact\":3") != NULL);
+    assert(strstr(ts.result, "\"reject\":1") != NULL);
+    unlink(tl);
+
+    /* GIT_WORKTREE + GIT_PATCH: real git in a tmp repo */
+    const char* setup = "rm -rf /tmp/mimic_test_wt && mkdir -p /tmp/mimic_test_wt/repo && "
+        "cd /tmp/mimic_test_wt/repo && git init -q -b main && git config user.email t@t.t && "
+        "git config user.name t && echo hello > f.txt && git add -A && git commit -qm init";
+    assert(system(setup) == 0);
+    OpPacketEx g; ops_packet_init(&g, OP_GIT_WORKTREE);
+    ops_packet_set_string(&g, "dir", "/tmp/mimic_test_wt/repo");
+    ops_packet_set_int(&g, "mode", 0);
+    ops_packet_set_string(&g, "path", "/tmp/mimic_test_wt/wt");
+    ops_packet_set_string(&g, "branch", "task/bundle");
+    assert(ops_execute(&g) == ERR_OK);
+    OpPacketEx g2; ops_packet_init(&g2, OP_GIT_WORKTREE);
+    ops_packet_set_string(&g2, "dir", "/tmp/mimic_test_wt/repo");
+    ops_packet_set_int(&g2, "mode", 1);
+    assert(ops_execute(&g2) == ERR_OK);
+    assert(strstr(g2.result, "/tmp/mimic_test_wt/wt") != NULL);
+    OpPacketEx g3; ops_packet_init(&g3, OP_GIT_PATCH);
+    ops_packet_set_string(&g3, "dir", "/tmp/mimic_test_wt/repo");
+    ops_packet_set_int(&g3, "mode", 0);
+    assert(ops_execute(&g3) == ERR_OK);
+    assert(strstr(g3.result, "diff --git") != NULL);
+    OpPacketEx g4; ops_packet_init(&g4, OP_GIT_WORKTREE);
+    ops_packet_set_string(&g4, "dir", "/tmp/mimic_test_wt/repo");
+    ops_packet_set_int(&g4, "mode", 2);
+    ops_packet_set_string(&g4, "path", "/tmp/mimic_test_wt/wt");
+    assert(ops_execute(&g4) == ERR_OK);
+    system("rm -rf /tmp/mimic_test_wt");
+
+    printf("PASS: agent_bundle (prefix ledger 7.48x@43.78ms/tok, task ledger 1 task/1 solved/4 steps/3 exact/1 reject, git worktree add+list+remove & format-patch native)\n");
+}
+
 static void test_journal_wal(void){
     const char* wal="/tmp/mimic_test_wal.bin";
     unlink(wal);
@@ -751,6 +844,7 @@ int main(void) {
     test_verify_state();
     test_verify_charge_loop();
     test_verify_charge_persist();
+    test_agent_bundle();
     test_journal_wal();
     test_exec_opcodes();
     printf("\nAll tests passed.\n");

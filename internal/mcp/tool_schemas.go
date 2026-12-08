@@ -1399,6 +1399,135 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 	{
+		Name:        "PREFIX_LEDGER",
+		Group:       "agent",
+		Description: "Prefix/TTFT accounting (C-core OP_PREFIX_LEDGER 0xCB, ADR-0015): register a shared prefix (system prompt + Mimic control_prefix + history) once, log each request's prompt/hit tokens, and get reuse %, TTFT estimates at the engine's prefill rate, and the miss/hit ratio — the prefix-matrix x7 principle as a live ledger (owner's UI shape 4964/4300 -> 7.48x at 43.78 ms/token). File-backed append-only, safe to call any time.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Ledger file path (append-only lines 'P <tokens>' / 'R <prompt> <hit>')",
+				},
+				"mode": map[string]interface{}{
+					"type":        "integer",
+					"description": "0 = register prefix, 1 = log a request, 2 = stats (default 2)",
+					"default":     2,
+				},
+				"prefix_tokens": map[string]interface{}{
+					"type":        "integer",
+					"description": "register mode: tokens in the shared prefix",
+				},
+				"prompt_tokens": map[string]interface{}{
+					"type":        "integer",
+					"description": "log mode: full prompt tokens of the request",
+				},
+				"hit_tokens": map[string]interface{}{
+					"type":        "integer",
+					"description": "log mode: tokens reused from the prefix cache (0 on a miss)",
+				},
+				"rate_ms": map[string]interface{}{
+					"type":        "number",
+					"description": "stats mode: engine prefill rate ms/token for TTFT estimates (measured on this box: 38.7-43.8)",
+					"default":     0.0,
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "TASK_LEDGER",
+		Group:       "agent",
+		Description: "Task lifecycle ledger (C-core OP_TASK_LEDGER 0xCC, ADR-0015): begin(task, steps) / step(verdict: 2 EXACT, 1 SOFT_HIT, 0 REJECT) / end(solved) / stats — the experience side of the mimicry loop in ledger form: success rate and exact-vs-reject ratios per task, so the next similar task starts from known statistics instead of a cold start.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "Ledger file path (append-only lines 'B <id> <steps>' / 'S <id> <verdict>' / 'E <id> <solved>')",
+				},
+				"mode": map[string]interface{}{
+					"type":        "integer",
+					"description": "0 = begin, 1 = step, 2 = end, 3 = stats (default 3)",
+					"default":     3,
+				},
+				"task": map[string]interface{}{
+					"type":        "string",
+					"description": "Task id (no spaces)",
+				},
+				"steps": map[string]interface{}{
+					"type":        "integer",
+					"description": "begin mode: expected steps",
+				},
+				"verdict": map[string]interface{}{
+					"type":        "integer",
+					"description": "step mode: 2 EXACT / 1 SOFT_HIT / 0 REJECT (same scale as VERIFY_STATE)",
+				},
+				"solved": map[string]interface{}{
+					"type":        "integer",
+					"description": "end mode: 1 solved / 0 failed",
+				},
+			},
+			"required": []string{"path"},
+		},
+	},
+	{
+		Name:        "GIT_WORKTREE",
+		Group:       "agent",
+		Description: "Native git worktree management (C-core OP_GIT_WORKTREE 0xCD, ADR-0015): mode 0 add (new branch -b — the agent task/<name> pattern), 1 list, 2 remove. The model drives its own worktree from inside the core; real git through the same exec path as the git family.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository directory (git cwd)",
+				},
+				"mode": map[string]interface{}{
+					"type":        "integer",
+					"description": "0 = add, 1 = list, 2 = remove (default 1)",
+					"default":     1,
+				},
+				"path": map[string]interface{}{
+					"type":        "string",
+					"description": "add: worktree path to create; remove: worktree path to remove",
+				},
+				"branch": map[string]interface{}{
+					"type":        "string",
+					"description": "add: new branch name (e.g. task/semver) — created with -b",
+				},
+			},
+			"required": []string{"dir", "mode"},
+		},
+	},
+	{
+		Name:        "GIT_PATCH",
+		Group:       "agent",
+		Description: "Native git patch management (C-core OP_GIT_PATCH 0xCE, ADR-0015): mode 0 format (git format-patch -1 <rev> --stdout, the patch captured into the result), 1 apply, 2 apply --check (dry-run). Worktree builds and patch artifacts without leaving the core.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"dir": map[string]interface{}{
+					"type":        "string",
+					"description": "Repository directory (git cwd)",
+				},
+				"mode": map[string]interface{}{
+					"type":        "integer",
+					"description": "0 = format-patch, 1 = apply, 2 = apply --check (default 0)",
+					"default":     0,
+				},
+				"rev": map[string]interface{}{
+					"type":        "string",
+					"description": "format mode: revision (default HEAD)",
+				},
+				"patch": map[string]interface{}{
+					"type":        "string",
+					"description": "apply modes: patch file path",
+				},
+			},
+			"required": []string{"dir", "mode"},
+		},
+	},
+	{
 		Name:        "SUGARTHRILL",
 		Group:       "mesh",
 		Description: "Allstartz memory scan (C-core OP_SUGARTHRILL, 0xC6): mmap-mount a slots.bin (MCSK) memory, embed the query text to int8[384], cosine-scan every slot (weighted sim*weight, big-endian weights) and return the top-k BrainCandidates — slot index, raw score, sugar boost, int8 bias, VERIFIED flag, and a text snippet. This is the fast known-area lookup over the compiled C-core mesh, the substrate the head reasons on. Read-only and safe. Token mapping is deliberately left unmapped (token_id=-1): slot-sugar -> vocabulary-token binding belongs to the colibri tokenizer adapter layer, not the C core.",

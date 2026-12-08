@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -190,5 +191,52 @@ func TestVerifyStateScalarWithoutPaths(t *testing.T) {
 	// no sugar field when nothing is mounted
 	if r.Sugar != 0 {
 		t.Errorf("sugar=%v want 0 (unmounted)", r.Sugar)
+	}
+}
+
+// TestAgentBundleThroughBridge: the agent-bundle ops (ADR-0015) resolve by
+// NAME through the bridge (the MCP fast path) and execute -- guards the
+// g_opcode_names table + registration + encoding as one wiring.
+func TestAgentBundleThroughBridge(t *testing.T) {
+	ensureInit(t)
+	dir := t.TempDir()
+
+	// PREFIX_LEDGER: register + log + stats (overdog shape).
+	pl := filepath.Join(dir, "prefix.txt")
+	cr, err := ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(0), "prefix_tokens": int64(4300),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"mode\":\"register\"") {
+		t.Fatalf("PREFIX_LEDGER register: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(1), "prompt_tokens": int64(4964), "hit_tokens": int64(4300),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"new_tokens\":664") {
+		t.Fatalf("PREFIX_LEDGER log: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(2), "rate_ms": float64(43.78),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"ratio\":7.48") {
+		t.Fatalf("PREFIX_LEDGER stats: err=%v result=%q", err, cr.Result)
+	}
+
+	// TASK_LEDGER: begin + step + end + stats.
+	tl := filepath.Join(dir, "task.txt")
+	for _, a := range []map[string]interface{}{
+		{"path": tl, "mode": int64(0), "task": "t1", "steps": int64(5)},
+		{"path": tl, "mode": int64(1), "task": "t1", "verdict": int64(2)},
+		{"path": tl, "mode": int64(2), "task": "t1", "solved": int64(1)},
+	} {
+		if _, err := ExecuteChainAllow([]Packet{{Opcode: "TASK_LEDGER", Args: a}}, 100000, 60000, true); err != nil {
+			t.Fatalf("TASK_LEDGER %v: %v", a, err)
+		}
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "TASK_LEDGER", Args: map[string]interface{}{
+		"path": tl, "mode": int64(3),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"tasks\":1") || !strings.Contains(cr.Result, "\"solved\":1") {
+		t.Fatalf("TASK_LEDGER stats: err=%v result=%q", err, cr.Result)
 	}
 }
