@@ -34,6 +34,10 @@ braindog-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/braindog_runner core/braindog.c -Lcore -lcore -lm -lcrypto
 	./core/braindog_runner
 
+taskdog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/taskdog_runner core/taskdog.c -Lcore -lcore -lm -lcrypto
+	./core/taskdog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================
