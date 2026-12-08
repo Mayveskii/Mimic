@@ -39,9 +39,11 @@ static int64_t az_arg_int(const OpPacketEx* p, const char* k, int64_t def) {
     return def;
 }
 static double az_arg_flt(const OpPacketEx* p, const char* k, double def) {
-    for (uint32_t i = 0; i < p->arg_count; i++)
-        if (p->args[i].type == ARG_TYPE_FLOAT && strcmp(p->args[i].key, k) == 0)
-            return p->args[i].value.f;
+    for (uint32_t i = 0; i < p->arg_count; i++) {
+        if (strcmp(p->args[i].key, k) != 0) continue;
+        if (p->args[i].type == ARG_TYPE_FLOAT) return p->args[i].value.f;
+        if (p->args[i].type == ARG_TYPE_INT)   return (double)p->args[i].value.i;
+    }
     return def;
 }
 static const void* az_arg_blob(const OpPacketEx* p, const char* k, size_t* sz) {
@@ -216,6 +218,29 @@ int exec_sugarthrill(OpPacketEx* packet) {
     int rc = allstartz_mount(&mnt, map, fsize, NULL);
     if (rc != ERR_OK) { munmap(map, fsize); return rc; }
 
+    /* Optional persisted sugar (ADR-0014): a file-backed runtime-sugar array
+     * written by VERIFY_STATE charges. Read-only here — the scan shows the
+     * reinforcement (sugar_boost) so the next known-path query sees it. */
+    const char* sugar_path = az_arg_str(packet, "sugar_path");
+    void* sugar_map = MAP_FAILED; size_t sugar_len = 0;
+    if (sugar_path) {
+        size_t need = (size_t)mnt.slot_count * sizeof(float);
+        int sfd = open(sugar_path, O_RDONLY);
+        if (sfd >= 0) {
+            struct stat sst;
+            if (fstat(sfd, &sst) == 0 && (size_t)sst.st_size >= need) {
+                sugar_map = mmap(NULL, need, PROT_READ, MAP_PRIVATE, sfd, 0);
+                if (sugar_map != MAP_FAILED) {
+                    sugar_len = need;
+                    mnt.runtime_sugar = (float*)sugar_map;
+                    mnt.flags = 1u;
+                }
+            }
+            close(sfd);
+        }
+        /* missing or short sugar file: scan without sugar, as before */
+    }
+
     /* query vector: blob (int8[384]) or embedded from text */
     int8_t qvec[MIMIC_SLOT_VEC_DIM];
     const int8_t* qv = NULL;
@@ -229,13 +254,17 @@ int exec_sugarthrill(OpPacketEx* packet) {
         embed_batch_int8(bufs, lens, 1, qvec);
         qv = qvec;
     } else {
+        if (sugar_map != MAP_FAILED) munmap(sugar_map, sugar_len);
         munmap(map, fsize); return ERR_BAD_ARGS;
     }
 
     BrainCandidate cands[64];
     size_t wcount = 0;
     rc = sugarthrill(&mnt, qv, cands, 64, &wcount, min_cos);
-    if (rc != ERR_OK) { munmap(map, fsize); return rc; }
+    if (rc != ERR_OK) {
+        if (sugar_map != MAP_FAILED) munmap(sugar_map, sugar_len);
+        munmap(map, fsize); return rc;
+    }
     if (wcount > (size_t)topk) wcount = (size_t)topk;
 
     const uint8_t* slot_array = mnt.slots_base + MIMIC_HEADER_LEN;
@@ -265,6 +294,7 @@ int exec_sugarthrill(OpPacketEx* packet) {
     if (remain > 4) snprintf(p, remain, "]}");
     packet->result_len = strlen(packet->result);
 
+    if (sugar_map != MAP_FAILED) munmap(sugar_map, sugar_len);
     munmap(map, fsize);
     return ERR_OK;
 }

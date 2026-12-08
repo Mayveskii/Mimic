@@ -569,6 +569,77 @@ static void test_verify_charge_loop(void){
            sugar[0], sugar[1]);
 }
 
+/* ADR-0014: verify -> charge persistence ACROSS facade calls — the charge lands
+ * in a file-backed sugar array (slots_path + sugar_path) and SUGARTHRILL sees
+ * it on the next query (sugar_boost in the candidate JSON). The experience loop
+ * closes across MCP calls: today's charge steers tomorrow's known-path. */
+static void test_verify_charge_persist(void){
+    ops_init(); ops_register_builtins();   /* registry-based test; runs before test_exec_opcodes */
+    static uint8_t buf[MIMIC_HEADER_LEN + 3*MIMIC_SLOT_STRIDE + 32];
+    size_t blen = build_synthetic_slots(buf, sizeof buf, 3);
+    assert(blen > 0);
+    const char* spath = "/tmp/mimic_test_persist_slots.bin";
+    const char* gpath = "/tmp/mimic_test_persist_sugar.bin";
+    unlink(spath); unlink(gpath);
+    FILE* sf = fopen(spath, "wb"); assert(sf); fwrite(buf, 1, blen, sf); fclose(sf);
+
+    /* call 1: precise completion on slot 0 (logprob 1.0 -> reward exactly 0.08)
+     * -> EXACT -> charge persisted to the sugar file */
+    OpPacketEx v; ops_packet_init(&v, OP_VERIFY_STATE);
+    ops_packet_set_int(&v, "emitted_token", 42);
+    ops_packet_set_int(&v, "expected_token", 42);
+    ops_packet_set_int(&v, "matched_slot_idx", 0);
+    ops_packet_set_int(&v, "step_id", 1);
+    OpArg* fa = &v.args[v.arg_count++]; strncpy(fa->key, "model_logprob", sizeof(fa->key)-1);
+    fa->type = ARG_TYPE_FLOAT; fa->value.f = 1.0;
+    ops_packet_set_string(&v, "slots_path", spath);
+    ops_packet_set_string(&v, "sugar_path", gpath);
+    assert(ops_execute(&v) == ERR_OK);
+    assert(strstr(v.result, "\"verdict\":2") != NULL);      /* EXACT */
+    assert(strstr(v.result, "\"sugar\":0.080") != NULL);    /* charged, in result */
+
+    /* the sugar file exists with float[3] and slot0 sugar > 0 */
+    struct stat st; assert(stat(gpath, &st) == 0);
+    assert((size_t)st.st_size == 3 * sizeof(float));
+    float sugar[3]; FILE* gf = fopen(gpath, "rb"); assert(gf);
+    assert(fread(sugar, sizeof(sugar), 1, gf) == 1); fclose(gf);
+    assert(sugar[0] > 0.0f);
+
+    /* call 2 (fresh exec, fresh mount): diverged on slot 1 -> REJECT (-0.02);
+     * slot0's charge survives the new call — persistence, not per-call state */
+    OpPacketEx v2; ops_packet_init(&v2, OP_VERIFY_STATE);
+    ops_packet_set_int(&v2, "emitted_token", 99);
+    ops_packet_set_int(&v2, "expected_token", 42);
+    ops_packet_set_int(&v2, "matched_slot_idx", 1);
+    OpArg* fb = &v2.args[v2.arg_count++]; strncpy(fb->key, "model_logprob", sizeof(fb->key)-1);
+    fb->type = ARG_TYPE_FLOAT; fb->value.f = 0.5;
+    ops_packet_set_string(&v2, "slots_path", spath);
+    ops_packet_set_string(&v2, "sugar_path", gpath);
+    assert(ops_execute(&v2) == ERR_OK);
+    assert(strstr(v2.result, "\"verdict\":0") != NULL);      /* REJECT */
+    gf = fopen(gpath, "rb"); assert(gf);
+    assert(fread(sugar, sizeof(sugar), 1, gf) == 1); fclose(gf);
+    assert(sugar[0] > 0.0f);                                 /* slot0 charge survived */
+    assert(sugar[1] < 0.0f);                                 /* tangent penalized */
+
+    /* call 3: SUGARTHRILL with sugar_path sees the persisted charge — slot0
+     * (query vector == slot0 vector, exact hit) comes back with sugar 0.080 */
+    int8_t q[MIMIC_SLOT_VEC_DIM]; memset(q, 1, sizeof q);
+    OpPacketEx stp; ops_packet_init(&stp, OP_SUGARTHRILL);
+    ops_packet_set_string(&stp, "slots_path", spath);
+    ops_packet_set_string(&stp, "sugar_path", gpath);
+    ops_packet_set_int(&stp, "topk", 3);
+    OpArg* qa = &stp.args[stp.arg_count++]; strncpy(qa->key, "query", sizeof(qa->key)-1);
+    qa->type = ARG_TYPE_BLOB; qa->value.blob.buffer = q; qa->value.blob.buffer_size = sizeof q;
+    assert(ops_execute(&stp) == ERR_OK);
+    assert(strstr(stp.result, "\"status\":\"success\"") != NULL);
+    assert(strstr(stp.result, "\"slot\":0") != NULL);
+    assert(strstr(stp.result, "\"sugar\":0.080") != NULL);   /* charge steers the scan */
+
+    unlink(spath); unlink(gpath);
+    printf("PASS: verify_charge_persist (EXACT 0.08 persisted across calls, REJECT penalized slot1, SUGARTHRILL sees sugar 0.080 on slot0)\n");
+}
+
 static void test_journal_wal(void){
     const char* wal="/tmp/mimic_test_wal.bin";
     unlink(wal);
@@ -679,6 +750,7 @@ int main(void) {
     test_chargelogic();
     test_verify_state();
     test_verify_charge_loop();
+    test_verify_charge_persist();
     test_journal_wal();
     test_exec_opcodes();
     printf("\nAll tests passed.\n");

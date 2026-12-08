@@ -26,6 +26,10 @@ core-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/test_runner core/test_ops.c -Lcore -lcore -lm -lcrypto
 	./core/test_runner
 
+overdog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/overdog_runner core/overdog.c -Lcore -lcore -lm -lcrypto
+	./core/overdog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================

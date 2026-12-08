@@ -2689,7 +2689,7 @@ void ops_register_builtins(void) {
                 3, true, true);
     register_op(OP_VERIFY_STATE, "VERIFY_STATE", "target-state judge (gates momentum + experience write)",
                 exec_verify_state, OP_VERIFY_STATE, NULL,
-                OP_FLAG_SAFE | OP_FLAG_MEMORY, 0,
+                OP_FLAG_SAFE | OP_FLAG_MEMORY | OP_FLAG_DISK, 0,
                 1.0f, 10.0f, 64.0f,
                 3, true, true);
     register_op(OP_JOURNAL_APPEND, "JOURNAL_APPEND", "append-only WAL record (asz_hot.wal)",

@@ -11,6 +11,7 @@ package cgo
 extern void cgo_set_arg_string(OpPacketEx* p, size_t idx, const char* key, const char* value);
 extern void cgo_set_arg_int(OpPacketEx* p, size_t idx, const char* key, int64_t value);
 extern void cgo_set_arg_bool(OpPacketEx* p, size_t idx, const char* key, int value);
+extern void cgo_set_arg_float(OpPacketEx* p, size_t idx, const char* key, double value);
 extern void cgo_finalize_packet(OpPacketEx* p);
 extern OpPacketEx* cgo_alloc_packets(size_t count);
 extern void cgo_free_packets(OpPacketEx* arr);
@@ -23,6 +24,7 @@ extern char* cgo_ops_measure_snapshot(char* buf, size_t cap);
 import "C"
 import (
 	"fmt"
+	"math"
 	"unsafe"
 )
 
@@ -82,17 +84,25 @@ func EncodeChain(packets []Packet) unsafe.Pointer {
 				cv := C.CString(val)
 				C.cgo_set_arg_string(cp, idx, ck, cv)
 				C.free(unsafe.Pointer(cv))
-			case int, int64, float64:
+			case int, int64:
 				var intVal int64
 				switch v := val.(type) {
 				case int:
 					intVal = int64(v)
 				case int64:
 					intVal = v
-				case float64:
-					intVal = int64(v)
 				}
 				C.cgo_set_arg_int(cp, idx, ck, C.int64_t(intVal))
+			case float64:
+				/* JSON numbers arrive as float64. Integral values go as ARG_TYPE_INT
+				 * (int-arg readers), fractional values as ARG_TYPE_FLOAT (float-arg
+				 * readers like model_logprob/min_cosine). Truncating floats to int
+				 * silently halved VERIFY_STATE rewards (ADR-0014 wiring fix). */
+				if val == math.Trunc(val) && val >= -9.2e18 && val <= 9.2e18 {
+					C.cgo_set_arg_int(cp, idx, ck, C.int64_t(int64(val)))
+				} else {
+					C.cgo_set_arg_float(cp, idx, ck, C.double(val))
+				}
 			case bool:
 				vint := 0
 				if val {

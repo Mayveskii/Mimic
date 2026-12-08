@@ -154,6 +154,24 @@ typedef enum {
     OP_SELF_PROGRESS_ASSESS     = 0xB4,  // Compare actual vs planned
     OP_SELF_CONTEXT_SUMMARIZE   = 0xB5,  // Semantic compression of context
     
+    // Mesh Operations (0xC0-0xCF)
+    OP_MESH_QUERY   = 0xC0,  // query the compiled mesh (slots + registry)
+    OP_MESH_INSERT  = 0xC1,  // insert a slot
+    OP_MESH_UPDATE  = 0xC2,  // update a slot
+    OP_MESH_STORE   = 0xC3,  // Store blob in git object DB, return SHA
+    OP_MESH_LOAD    = 0xC4,  // Load blob from git object DB by SHA
+    OP_EMBED_LOCAL  = 0xC5,  // Deterministic in-memory int8[384] embedder
+
+    // Mimic C-core expansion (owner design 2026-12-06)
+    OP_SUGARTHRILL    = 0xC6, // allstartz memory: slot scan -> BrainCandidate[] (X,Y)
+    OP_BRAINCOUNT     = 0xC7, // radix-sort candidates + build sparse int8 nudge field
+    OP_CHARGELOGIC    = 0xC8, // energy / KV-anchor / ring-history regulator
+    OP_VERIFY_STATE   = 0xC9, // target-state judge (gates momentum + experience write)
+    OP_JOURNAL_APPEND = 0xCA, // append-only WAL record (asz_hot.wal)
+
+    // Pattern Execution (0xD0-0xDF)
+    OP_EXECUTE_PATTERN = 0xD0,
+
     OP_MAX = 0xFF
 } OpCode;
 ```
@@ -174,7 +192,9 @@ typedef enum {
 | 0x90-0x9A | session/orchestrator | 11 |
 | 0xA0-0xAC | research | 13 |
 | 0xB0-0xB5 | self-management | 6 |
-| 0xB6-0xFE | reserved | 74 |
+| 0xC0-0xCA | mesh + C-core expansion | 11 |
+| 0xD0 | pattern execution | 1 |
+| 0xD1-0xFE | reserved | 46 |
 
 Reserved opcodes MUST return `ERR_INVALID_OPCODE` if executed unregistered.
 
@@ -390,6 +410,51 @@ These are meta-operations that do not leave the process boundary. They operate o
 - `OP_ORCH_EXEC`: Execute validated chain. Args: `opchain`, `context_id`. Returns: `results`.
 - `OP_ORCH_VERIFY`: Verify critical result. Args: `result`, `verifier_count` (default 2). Returns: `votes`.
 - `OP_ORCH_RESPOND`: Assemble response. Args: `results`, `metrics`. Returns: structured response.
+
+### Mesh + C-Core Expansion (0xC0-0xCA)
+
+Registered 2026-12-06 (owner design); exact signatures live in `core/mesh_op.c`,
+`core/embed_op.c`, `core/allstartz.c`, `core/radix_sort.c`, `core/chargelogic.c`,
+`core/verify_op.c`, `core/journal_op.c`.
+
+- `OP_MESH_QUERY` (0xC0): query the compiled mesh. Returns ranked slots.
+- `OP_MESH_INSERT` (0xC1) / `OP_MESH_UPDATE` (0xC2): insert / update a mesh slot.
+- `OP_MESH_STORE` (0xC3): store blob in git object DB, return SHA.
+- `OP_MESH_LOAD` (0xC4): load blob from git object DB by SHA.
+- `OP_EMBED_LOCAL` (0xC5): deterministic in-memory int8[384] embedder.
+- `OP_SUGARTHRILL` (0xC6): allstartz memory scan. Args: `slots_path` (MCSK slots.bin),
+  `text` or `query` (int8[384] blob), `topk` (1-64, default 5), `min_cosine`,
+  optional `sugar_path` (ADR-0014: persisted runtime sugar, read-only here).
+  Returns: BrainCandidate[] with `sugar_boost` from the mounted sugar array.
+- `OP_BRAINCOUNT` (0xC7): radix-sort candidates + build sparse int8 nudge field.
+- `OP_CHARGELOGIC` (0xC8): energy / KV-anchor / ring-history regulator.
+- `OP_JOURNAL_APPEND` (0xCA): append-only WAL record (`asz_hot.wal`), CRC-guarded.
+
+#### `OP_VERIFY_STATE` (0xC9) — target-state judge
+
+Semantics (exact, from `core/verify_op.c`):
+
+- Args: `emitted_token` (int, -1 = none), `expected_token` (int, -1 = no
+  expectation), `matched_slot_idx` (int, -1 = none), `step_id` (int, default 0),
+  `model_logprob` (float, clamped to [0,1], default 0), optional `slots_path`
+  (string), optional `sugar_path` (string, requires `slots_path`).
+- Verdict (exact):
+  - `EXACT` (2): `emitted_token >= 0` and `emitted == expected` →
+    `reward_delta = +0.08 * (0.5 + 0.5 * conf)`.
+  - `SOFT_HIT` (1): token had positive bias in the nudge field's bias table →
+    `reward_delta = +0.03 * (0.5 + 0.5 * conf)`.
+  - `REJECT` (0): diverged from an expected value with a matched slot →
+    `reward_delta = -0.02` (gentle calibration).
+- Persistence (ADR-0014): with `slots_path`, the facade mounts the compiled mesh
+  (MCSK, read-only) and charges `starweight()` on `matched_slot_idx`. With
+  `sugar_path`, the runtime sugar array is file-backed (`float[slot_count]`,
+  `MAP_SHARED`, grown zeroed on first charge) — the charge survives the call and
+  `OP_SUGARTHRILL` reads the same array, so today's verified step steers the next
+  known-path query (the verify -> charge -> experience loop, closed across calls).
+  Without the paths the judge is a pure in-memory scalar verdict.
+- Returns: JSON `{status, verdict, reward_delta, emitted, expected[, sugar]}`.
+- Flags: `OP_FLAG_SAFE | OP_FLAG_MEMORY | OP_FLAG_DISK` (disk only when the
+  persistence paths are given).
 
 ---
 
