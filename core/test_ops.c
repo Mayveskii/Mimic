@@ -733,6 +733,54 @@ static void test_agent_bundle(void){
     printf("PASS: agent_bundle (prefix ledger 7.48x@43.78ms/tok, task ledger 1 task/1 solved/4 steps/3 exact/1 reject, git worktree add+list+remove & format-patch native)\n");
 }
 
+/* P6: mesh/pattern guard behaviour + MESH_STORE/LOAD git-object roundtrip. */
+static void test_mesh_guard_ops(void){
+    ops_init(); ops_register_builtins();
+
+    /* MESH_QUERY guard: no lookup fn injected -> ERR_NOT_INIT + error JSON */
+    OpPacketEx q; ops_packet_init(&q, OP_MESH_QUERY);
+    ops_packet_set_string(&q, "query", "atomic write pattern");
+    assert(ops_execute(&q) == ERR_NOT_INIT);
+    assert(strstr(q.result, "mesh lookup not initialized") != NULL);
+
+    /* MESH_QUERY arg guard: missing query -> ERR_BAD_ARGS */
+    OpPacketEx q2; ops_packet_init(&q2, OP_MESH_QUERY);
+    assert(ops_execute(&q2) == ERR_BAD_ARGS);
+    assert(strstr(q2.result, "requires 'query'") != NULL);
+
+    /* EXECUTE_PATTERN guard: missing action_bytes -> ERR_BAD_ARGS */
+    OpPacketEx ep; ops_packet_init(&ep, OP_EXECUTE_PATTERN);
+    assert(ops_execute(&ep) == ERR_BAD_ARGS);
+    assert(strstr(ep.result, "requires 'action_bytes'") != NULL);
+
+    /* MESH_STORE/LOAD: content-addressable roundtrip through the git object DB */
+    const char* repo = "/tmp/mimic_test_mesh_repo";
+    char cmd[512];
+    snprintf(cmd, sizeof cmd,
+        "rm -rf %s && mkdir -p %s && cd %s && git init -q && git config user.email t@t.t && "
+        "git config user.name t && echo x > f && git add -A && git commit -qm init", repo, repo, repo);
+    assert(system(cmd) == 0);
+    char saved[512]; assert(getcwd(saved, sizeof saved) != NULL);
+    assert(chdir(repo) == 0);
+    OpPacketEx s; ops_packet_init(&s, OP_MESH_STORE);
+    ops_packet_set_string(&s, "data", "mimic-mesh-guard-slot");
+    assert(ops_execute(&s) == ERR_OK);
+    char sha[64] = {0};
+    int shalen = 0;
+    for (int i = 0; s.result[i] && s.result[i] != '\n' && shalen < 63; i++){
+        if (strchr("0123456789abcdef", s.result[i])) sha[shalen++] = s.result[i];
+    }
+    assert(shalen == 40);
+    OpPacketEx l; ops_packet_init(&l, OP_MESH_LOAD);
+    ops_packet_set_string(&l, "sha", sha);
+    assert(ops_execute(&l) == ERR_OK);
+    assert(strstr(l.result, "mimic-mesh-guard-slot") != NULL);
+    assert(chdir(saved) == 0);
+    system("rm -rf /tmp/mimic_test_mesh_repo");
+
+    printf("PASS: mesh_guard_ops (MESH_QUERY ERR_NOT_INIT + arg guard, EXECUTE_PATTERN arg guard, MESH_STORE/LOAD git-object roundtrip sha %s...)\n", sha);
+}
+
 static void test_journal_wal(void){
     const char* wal="/tmp/mimic_test_wal.bin";
     unlink(wal);
@@ -845,6 +893,7 @@ int main(void) {
     test_verify_charge_loop();
     test_verify_charge_persist();
     test_agent_bundle();
+    test_mesh_guard_ops();
     test_journal_wal();
     test_exec_opcodes();
     printf("\nAll tests passed.\n");

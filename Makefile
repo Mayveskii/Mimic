@@ -46,6 +46,10 @@ domaindog-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/domaindog_runner core/domaindog.c -Lcore -lcore -lm -lcrypto
 	./core/domaindog_runner
 
+gatedog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/gatedog_runner core/gatedog.c -Lcore -lcore -lm -lcrypto
+	./core/gatedog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================

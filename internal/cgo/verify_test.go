@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -238,5 +239,50 @@ func TestAgentBundleThroughBridge(t *testing.T) {
 	}}}, 100000, 60000, true)
 	if err != nil || !strings.Contains(cr.Result, "\"tasks\":1") || !strings.Contains(cr.Result, "\"solved\":1") {
 		t.Fatalf("TASK_LEDGER stats: err=%v result=%q", err, cr.Result)
+	}
+}
+
+// TestGitWorktreePatchThroughBridge: the agent-bundle git ops (ADR-0015)
+// through the bridge with real git — worktree add(-b)/list + format-patch.
+func TestGitWorktreePatchThroughBridge(t *testing.T) {
+	ensureInit(t)
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	gitRun(t, dir, "init", "-q", "-b", "main", repo)
+	gitRun(t, repo, "config", "user.email", "t@t.t")
+	gitRun(t, repo, "config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-qm", "init")
+
+	wt := filepath.Join(dir, "wt")
+	cr, err := ExecuteChainAllow([]Packet{{Opcode: "GIT_WORKTREE", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(0), "path": wt, "branch": "task/bundle-test",
+	}}}, 100000, 60000, true)
+	if err != nil {
+		t.Fatalf("GIT_WORKTREE add: %v (code=%d %s)", err, cr.ErrorCode, cr.ErrorMessage)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "GIT_WORKTREE", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(1),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, wt) {
+		t.Fatalf("GIT_WORKTREE list: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "GIT_PATCH", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(0), "rev": "task/bundle-test",
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "diff --git") {
+		t.Fatalf("GIT_PATCH format: err=%v result=%q", err, cr.Result)
+	}
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
