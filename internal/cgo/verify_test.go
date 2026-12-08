@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -190,5 +192,97 @@ func TestVerifyStateScalarWithoutPaths(t *testing.T) {
 	// no sugar field when nothing is mounted
 	if r.Sugar != 0 {
 		t.Errorf("sugar=%v want 0 (unmounted)", r.Sugar)
+	}
+}
+
+// TestAgentBundleThroughBridge: the agent-bundle ops (ADR-0015) resolve by
+// NAME through the bridge (the MCP fast path) and execute -- guards the
+// g_opcode_names table + registration + encoding as one wiring.
+func TestAgentBundleThroughBridge(t *testing.T) {
+	ensureInit(t)
+	dir := t.TempDir()
+
+	// PREFIX_LEDGER: register + log + stats (overdog shape).
+	pl := filepath.Join(dir, "prefix.txt")
+	cr, err := ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(0), "prefix_tokens": int64(4300),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"mode\":\"register\"") {
+		t.Fatalf("PREFIX_LEDGER register: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(1), "prompt_tokens": int64(4964), "hit_tokens": int64(4300),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"new_tokens\":664") {
+		t.Fatalf("PREFIX_LEDGER log: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "PREFIX_LEDGER", Args: map[string]interface{}{
+		"path": pl, "mode": int64(2), "rate_ms": float64(43.78),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"ratio\":7.48") {
+		t.Fatalf("PREFIX_LEDGER stats: err=%v result=%q", err, cr.Result)
+	}
+
+	// TASK_LEDGER: begin + step + end + stats.
+	tl := filepath.Join(dir, "task.txt")
+	for _, a := range []map[string]interface{}{
+		{"path": tl, "mode": int64(0), "task": "t1", "steps": int64(5)},
+		{"path": tl, "mode": int64(1), "task": "t1", "verdict": int64(2)},
+		{"path": tl, "mode": int64(2), "task": "t1", "solved": int64(1)},
+	} {
+		if _, err := ExecuteChainAllow([]Packet{{Opcode: "TASK_LEDGER", Args: a}}, 100000, 60000, true); err != nil {
+			t.Fatalf("TASK_LEDGER %v: %v", a, err)
+		}
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "TASK_LEDGER", Args: map[string]interface{}{
+		"path": tl, "mode": int64(3),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "\"tasks\":1") || !strings.Contains(cr.Result, "\"solved\":1") {
+		t.Fatalf("TASK_LEDGER stats: err=%v result=%q", err, cr.Result)
+	}
+}
+
+// TestGitWorktreePatchThroughBridge: the agent-bundle git ops (ADR-0015)
+// through the bridge with real git — worktree add(-b)/list + format-patch.
+func TestGitWorktreePatchThroughBridge(t *testing.T) {
+	ensureInit(t)
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "repo")
+	gitRun(t, dir, "init", "-q", "-b", "main", repo)
+	gitRun(t, repo, "config", "user.email", "t@t.t")
+	gitRun(t, repo, "config", "user.name", "t")
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "add", "-A")
+	gitRun(t, repo, "commit", "-qm", "init")
+
+	wt := filepath.Join(dir, "wt")
+	cr, err := ExecuteChainAllow([]Packet{{Opcode: "GIT_WORKTREE", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(0), "path": wt, "branch": "task/bundle-test",
+	}}}, 100000, 60000, true)
+	if err != nil {
+		t.Fatalf("GIT_WORKTREE add: %v (code=%d %s)", err, cr.ErrorCode, cr.ErrorMessage)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "GIT_WORKTREE", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(1),
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, wt) {
+		t.Fatalf("GIT_WORKTREE list: err=%v result=%q", err, cr.Result)
+	}
+	cr, err = ExecuteChainAllow([]Packet{{Opcode: "GIT_PATCH", Args: map[string]interface{}{
+		"dir": repo, "mode": int64(0), "rev": "task/bundle-test",
+	}}}, 100000, 60000, true)
+	if err != nil || !strings.Contains(cr.Result, "diff --git") {
+		t.Fatalf("GIT_PATCH format: err=%v result=%q", err, cr.Result)
+	}
+}
+
+func gitRun(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }

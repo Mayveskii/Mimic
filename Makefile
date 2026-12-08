@@ -38,10 +38,25 @@ taskdog-test: $(CORE_LIB)
 	$(CC) $(CFLAGS) -o core/taskdog_runner core/taskdog.c -Lcore -lcore -lm -lcrypto
 	./core/taskdog_runner
 
+griddog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/griddog_runner core/griddog.c -Lcore -lcore -lm -lcrypto
+	./core/griddog_runner
+
+domaindog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/domaindog_runner core/domaindog.c -Lcore -lcore -lm -lcrypto
+	./core/domaindog_runner
+
+gatedog-test: $(CORE_LIB)
+	$(CC) $(CFLAGS) -o core/gatedog_runner core/gatedog.c -Lcore -lcore -lm -lcrypto
+	./core/gatedog_runner
+
 # ============================================================================
 # Go (Mimic binary)
 # ============================================================================
 
+# NOTE: after editing core/*.c|*.h run `go clean -cache` before `make build` —
+# Go's build cache does not track libcore.a as an input; a stale link silently
+# resolves new op NAMES to OP_NOP (empty results, EnergyUsed 0). Hit 2026-12-08.
 build: $(CORE_LIB)
 	@mkdir -p bin
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS) -o bin/mimic ./cmd/mimic

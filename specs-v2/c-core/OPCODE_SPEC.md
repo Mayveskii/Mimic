@@ -169,6 +169,12 @@ typedef enum {
     OP_VERIFY_STATE   = 0xC9, // target-state judge (gates momentum + experience write)
     OP_JOURNAL_APPEND = 0xCA, // append-only WAL record (asz_hot.wal)
 
+    // Agent bundle (owner design 2026-12-08; ADR-0015)
+    OP_PREFIX_LEDGER = 0xCB, // prefix/TTFT accounting (register/log/stats)
+    OP_TASK_LEDGER   = 0xCC, // task lifecycle ledger (begin/step/end/stats)
+    OP_GIT_WORKTREE  = 0xCD, // git worktree add/list/remove (native exec)
+    OP_GIT_PATCH     = 0xCE, // git format-patch / apply / --check (native exec)
+
     // Pattern Execution (0xD0-0xDF)
     OP_EXECUTE_PATTERN = 0xD0,
 
@@ -193,6 +199,7 @@ typedef enum {
 | 0xA0-0xAC | research | 13 |
 | 0xB0-0xB5 | self-management | 6 |
 | 0xC0-0xCA | mesh + C-core expansion | 11 |
+| 0xCB-0xCE | agent bundle (ADR-0015) | 4 |
 | 0xD0 | pattern execution | 1 |
 | 0xD1-0xFE | reserved | 46 |
 
@@ -455,6 +462,42 @@ Semantics (exact, from `core/verify_op.c`):
 - Returns: JSON `{status, verdict, reward_delta, emitted, expected[, sugar]}`.
 - Flags: `OP_FLAG_SAFE | OP_FLAG_MEMORY | OP_FLAG_DISK` (disk only when the
   persistence paths are given).
+
+### Agent bundle (0xCB-0xCE) — ADR-0015
+
+The reasoning chain the agent environment needs, as ops the model drives at
+runtime through the core (`core/agent_bundle.c`; schemas in
+`internal/mcp/tool_schemas.go`, Group "agent"):
+
+- `OP_PREFIX_LEDGER` (0xCB): prefix/TTFT accounting — the overdog prefix
+  matrix live. Args: `path` (ledger file), `mode` (0 register / 1 log / 2
+  stats), `prefix_tokens`, `prompt_tokens`, `hit_tokens`, `rate_ms` (engine
+  prefill ms/token for TTFT estimates). Register appends `P <tokens>`; log
+  appends `R <prompt> <hit>`; stats returns `{prefixes, requests,
+  full_tokens, new_tokens, reuse_pct, ttft_full_s, ttft_new_s, ratio}` — the
+  owner's UI shape (prefix 4300, request 4964/4300) yields reuse 86.6%,
+  TTFT 217.32s -> 29.07s, ratio 7.48 at 43.78 ms/token. Append-only, no
+  mutation of existing lines.
+- `OP_TASK_LEDGER` (0xCC): task lifecycle — the experience side of the loop
+  in ledger form. Args: `path`, `mode` (0 begin / 1 step / 2 end / 3 stats),
+  `task` (id), `steps`, `verdict` (2 EXACT / 1 SOFT_HIT / 0 REJECT — the same
+  scale as OP_VERIFY_STATE), `solved`. Stats returns per-ledger
+  `{tasks, solved, steps, exact, reject}`.
+- `OP_GIT_WORKTREE` (0xCD): native worktree management through the same
+  execve path as the git family. Args: `dir`, `mode` (0 add / 1 list /
+  2 remove), `path`, `branch` (add creates the branch with -b — the agent
+  `task/<name>` pattern).
+- `OP_GIT_PATCH` (0xCE): native patch management. Args: `dir`, `mode`
+  (0 format = `git format-patch -1 <rev> --stdout`, captured into the
+  result; 1 apply; 2 apply --check dry-run), `rev` (default HEAD), `patch`.
+- Flags: ledgers `SAFE | MEMORY | DISK`; git bundle `SAFE | DISK` (real
+  process execution, output captured like the git family).
+- Naming trap (Makefile note): `ops_string_to_opcode` resolves through the
+  static `g_opcode_names` table — a new op missing there resolves to OP_NOP
+  silently (empty result, EnergyUsed 0). New ops need BOTH the table entry
+  and `register_op`; after editing core/*.c, `go clean -cache` before
+  `make build` (Go's cache does not track libcore.a; a stale link reproduces
+  the same silent NOP).
 
 ---
 
