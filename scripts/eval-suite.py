@@ -106,16 +106,17 @@ def check_gates():
     print(f"Never run: {len(never_run)}")
     print(f"Currently FAILING: {len(failed)}")
     
+    passed = [c for c in gated if c.get('last_passed') is True]
     if failed:
-        print("\nFAILED GATES (deploy blocked per longshortlabs pattern):")
+        print(f"\nFAILED GATES ({len(failed)}/{len(gated)}) — deploy blocked per longshortlabs pattern:")
         for c in failed:
             print(f"  ✗ {c['name']}: last expected {c['checks']}")
         return 1
-    elif never_run:
-        print("\nAll gated cases pending first run.")
-        return 0
     else:
-        print("\n✓ All regression gates passing.")
+        print(f"\n✓ Regression gates: {len(passed)} passed, {len(never_run)} pending, 0 failing.")
+        if passed:
+            for c in passed:
+                print(f"  ✓ {c['name']}")
         return 0
 
 def capture_failure(trace):

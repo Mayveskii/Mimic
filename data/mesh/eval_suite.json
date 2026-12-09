@@ -65,7 +65,7 @@
       ],
       "baseline_wall_s": 5.0,
       "regression_gate": true,
-      "last_passed": null,
+      "last_passed": true,
       "source_run": "PR4 distilled skill validation (2026-12-09)"
     }
   ],

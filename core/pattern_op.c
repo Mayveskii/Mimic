@@ -196,7 +196,7 @@ static int dry_run_skill(const SkillContract* sc, char* out_buf, size_t out_size
         if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
         OpCode resolved = ops_string_to_opcode(op_name);
         int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
-        n = snprintf(out_buf + pos, out_size - pos, "{\"op\":\"%s\",registered:%s}",
+        n = snprintf(out_buf + pos, out_size - pos, "{\"op\":\"%s\",\"registered\":\"%s\"}",
                      ops[i], known ? "true" : "false");
         pos += n;
         if (i < op_count - 1) { out_buf[pos++] = ','; }
@@ -241,7 +241,7 @@ static int verified_skill_execute(const SkillContract* sc, char* out_buf, size_t
         int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
         
         n = snprintf(out_buf + pos, out_size - pos,
-            "{\"step\":%d,\"op\":\"%s\",registered:%s,rollback_on_fail:true}",
+            "{\"step\":%d,\"op\":\"%s\",\"registered\":\"%s\",\"rollback_on_fail\":true}",
             i+1, ops[i], known ? "true" : "false");
         pos += n;
         if (i < op_count - 1) out_buf[pos++] = ',';
