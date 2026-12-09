@@ -14,6 +14,9 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
 6. Compile before execute — trajectories become skill prefabs, never re-derived per task
 7. Fail-closed safety — timeouts deny, coverage gaps declare honestly
 8. **AGENT DIRECTLY USES MIMIC TOOLS** — assistant personally calls bin/mimic via shell for each workflow step. Not qwen, not harness, not colibri. The agent IS the user of Mimic tools during development and optimization work. Every tool call shows real C-core output with measured latencies.
+9. **LOGIC FIRST THEN ACTION** — always plan and reason before executing. Analyze dialogue history index rules don't skip owner directives. If owner says "do X" don't drift into "but what about Y". Complete the ordered steps exactly as specified.
+10. **FRONTIER COMPARISON MANDATORY** — every component decision must show frontier reference (what Exa/JetBrains/Zep/SkillRSI/ClickHouse loom does vs what Mimic does vs gap). No isolation tests without this comparison context.
+11. **DATA SOURCES ARE ASSET NOT NOISE** — data/sources contains OCR benchmark results metrics that provide advantage for task solving through semantic comment analysis. Don't treat as junk to exclude but separate indexing layer that extracts insights from annotations metadata.
 
 ## Frontier-Oriented Workflow Rules (Owner Directive 2026-12-09)
 

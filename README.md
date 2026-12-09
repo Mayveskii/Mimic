@@ -118,3 +118,5 @@ python3 scripts/distill-trajectories.py   # analyze experience.jsonl for new ski
 ## License
 
 Apache 2.0 — see LICENSE file.
+
+This license includes explicit patent grant clause (Section 3) which is important for projects that distill patterns from Apache 2.0 licensed sources like Kubernetes and etcd. The patent protection ensures that contributors cannot later assert patents against users of the distilled code.
