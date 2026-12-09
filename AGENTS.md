@@ -52,15 +52,65 @@ Weak models (qwen4 level) cannot plan optimally alone. HEAD_ADVISE provides:
 ✅ RIGHT: Follow advised known-path unless evidence suggests divergence needed  
 ✅ RIGHT: Verify each step, charge rewards, let next similar task benefit  
 
-### Comparison with Frontier Research (Exa Patterns)
+### Frontier Landscape: Labs, Teams, People, Tasks, Solutions, Success Semantics
 
-Frontier systems (Exa, SkillRSI, Zep) all use **iterative memory-guided reasoning**:
-- Query knowledge base at each reasoning step
-- Get candidate moves ranked by similarity to proven trajectories
-- Select best move, execute, verify outcome
-- Update knowledge base with verified results
+#### Skill Compilation & Trajectory Learning Systems
+- **SkillRSI** (arxiv 2612.07398) — prefab compilation before execution; compile verified trajectories into reusable skills BEFORE task arrival
+- **SIGIL** (2607.27309) — typed harness lowering checks; static verification of skill contracts at compile time
+- **Zep "Learning by Doing"** (2611.01386) — applicability≠procedure separation; model sees when-to-use metadata before deciding to invoke
+- **SKILL-DISCO** (ACL Findings 2026) — trace distillation to procedural skills; automatic extraction from successful runs
+- **Trace2Skill / WikiSkill / SkillRevise** — production trajectory-to-skill pipelines
+- **altk-evolve** (github.com/AgentToolkit/altk-evolve) — trajectories→guidelines without weight changes; experience accumulation without fine-tuning
+- **APEX** (EMNLP 2026) — hierarchical instance→procedural experience utilization
 
-Mimic implements this exact pattern via HEAD_ADVISE + SUGARTHRILL + VERIFY_STATE chain. The difference is Mimic has **compiled C-core mesh** (13282 slots) vs Exa's web search — faster lookup, deterministic results, persistent sugar charges across sessions.
+#### Semantic Search & Code Intelligence
+- **JetBrains RAG pipeline** (2026/09 blog) — Code Engine platform with 26 years of parser evolution; AST-first indexing at scale
+- **CODE_CATHEDRAL_II** (garrytan/gbrain) — doc-comment→symbol binding; chunk-grain FTS weight 'A' for semantic ranking
+- **ClickHouse loom** — honest degradation below coverage threshold; declare gaps rather than hallucinate
+- **GitNexus PR #2286** — cross-language doc comments via MCP query; unified symbol search across polyglot codebases
+
+#### HITL Governance & Approval Systems
+- **OpenAI Agents guardrails/approvals** — interruptions + resume-from-state; human decision gates with persistent state
+- **FINOS AI Governance Framework MI-24** — preventive control before high-risk action; fail-closed by default
+- **Viewport HITL** — deny-on-timeout/errors with hash-chained receipts; tamper-evident audit trails
+- **Microsoft Agent Governance Toolkit ADR-0030** — action-bound fail-closed protocol; assurance fields for compliance
+
+#### Evaluation & Regression Gating
+- **Microsoft Foundry** — closed-loop continuous evals; measure production config as baseline not lab ideal
+- **longshortlabs** — "gate on NAMED CASES that stopped passing, not a mean that moved"; specific failure detection
+- **Evalsi** — failure inbox → approved expectations → pinned versioned regression suite; continuous learning from failures
+- **MLflow genai** — each test starts from a particular failure mode; targeted regression detection
+
+#### Multi-Repo Workspace Intelligence
+- **Octipus pattern** — repo as first-class entity with path/kind/languages/entry_points/agents_md/depends_on/mesh_domains/last_indexed; blast-radius analysis, cross-repo symbol lookup
+
+#### Research Synthesis Sources (EXA_RESEARCH_SYNTHESIS.md sections)
+- §1 items 1-2: Skill compilation + trajectory memory findings
+- §1 item 5: Semantic search depth findings  
+- §1 item 8: HITL gates + audit findings
+- §6: Cross-reference table (PR1 implementation mapping)
+
+#### Success Semantics (What "Good" Means Per Frontier System)
+- **Zep**: Applicability check passes BEFORE invocation (prevent misuse)
+- **SkillRSI**: Prefab exists and is typed-verified before task starts (no runtime derivation)
+- **Viewport**: Audit receipt hash chain verifiable offline (tamper evidence)
+- **longshortlabs**: Named regression gate passes (specific failures caught not aggregate drift)
+- **ClickHouse loom**: Honest coverage declaration below threshold (no hallucination)
+- **FINOS MI-24**: Preventive control interrupts BEFORE high-risk action (not after)
+
+#### Mimic's Position in Frontier Landscape
+Mimic implements **compiled C-core version** of these frontier patterns:
+- HEAD_ADVISE = Zep applicability check + SkillRSI prefab lookup combined
+- SUGARTHRILL = persistent memory scan (vs Exa web search) with sugar charges
+- VERIFY_STATE = FINOS MI-24 preventive judge gating experience writes
+- EXECUTE_PATTERN skill contracts = Zep applicability≠procedure schema
+- ApprovalGate = Viewport fail-closed timeout + hash-chain audit
+- Eval suite = longshortlabs named-case gating
+- Workspace registry = Octipus multi-repo context
+
+The innovation is **deterministic C-core compilation** of these patterns vs runtime web queries or Python-only implementations. 13282 distilled slots in binary MCSK format vs external API calls.
+
+This is the complete frontier reference. Every workflow decision must compare against these established patterns and cite which frontier principle applies.
 
 ## Project Structure
 
