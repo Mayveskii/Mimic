@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "name": "verify_reward_formula",
+      "task": "In the Mimic C-core, find how OP_VERIFY_STATE computes reward_delta \u2014 read core/verify_op.c (use PROJECT_MAP_SEARCH_TEXT or SUGARTHRILL first; do not guess). Write a Python function verify_reward(emitted, expected, conf) that reproduces the exact reward formulas for EXACT and REJECT verdicts (conf clamped to [0,1]); it may return float or tuple. Include verdict logic.",
+      "checks": [
+        "EXACT conf 1.0 -> 0.08",
+        "EXACT conf 0.0 -> 0.04",
+        "REJECT -> -0.02",
+        "conf clamped"
+      ],
+      "requires_tools": [
+        "PROJECT_MAP_SEARCH_TEXT",
+        "SUGARTHRILL",
+        "SYS_FILE_READ"
+      ],
+      "baseline_wall_s": 492.6,
+      "regression_gate": true,
+      "last_passed": null,
+      "source_run": "T1 assisted v3 (2026-12-09)"
+    },
+    {
+      "name": "clamp_sugar_bounds",
+      "task": "In the Mimic C-core, find where starweight clamps sugar to [-1,+2] bounds (core/allstartz.c \u2014 use PROJECT_MAP_SEARCH_TEXT first; do not guess). Write clamp_sugar(value) reproducing exact bounds. Also put EXACT/REJECT constants in module comment.",
+      "checks": [
+        "clamp(2.5)==2.0",
+        "clamp(-1.5)==-1.0",
+        "clamp(0.5)==0.5"
+      ],
+      "requires_tools": [
+        "PROJECT_MAP_SEARCH_TEXT",
+        "SYS_FILE_READ"
+      ],
+      "baseline_wall_s": 625.3,
+      "regression_gate": true,
+      "last_passed": null,
+      "source_run": "T2 assisted (2026-12-09)"
+    },
+    {
+      "name": "prefix_stats_computation",
+      "task": "Find PREFIX_LEDGER reuse_pct/ratio computation (core/agent_bundle.c). Write prefix_stats(full_tokens, hit_tokens) returning tuple matching op's rounding. Use PROJECT_MAP_SEARCH_TEXT first.",
+      "checks": [
+        "reuse_pct(4964,4300)~86.6",
+        "ratio(4964,4300)~7.48"
+      ],
+      "requires_tools": [
+        "PROJECT_MAP_SEARCH_TEXT",
+        "SYS_FILE_READ"
+      ],
+      "baseline_wall_s": 203.1,
+      "regression_gate": true,
+      "last_passed": null,
+      "source_run": "T3 assisted rerun (2026-12-09)"
+    },
+    {
+      "name": "codebase_search_skill_invoke",
+      "task": "Use the codebase_search_find skill contract to locate and read a constant definition. Verify EXECUTE_PATTERN skill_name=codebase_search_find returns valid applicability data.",
+      "checks": [
+        "skill lookup succeeds",
+        "procedure has 3 steps",
+        "all ops registered:true"
+      ],
+      "requires_tools": [
+        "EXECUTE_PATTERN"
+      ],
+      "baseline_wall_s": 5.0,
+      "regression_gate": true,
+      "last_passed": null,
+      "source_run": "PR4 distilled skill validation (2026-12-09)"
+    }
+  ],
+  "version": "1.0",
+  "created": "2026-12-09T07:35:28.582896"
+}
