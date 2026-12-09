@@ -30,25 +30,74 @@ import (
 const (
 	slotStride = 400 // vec384 | off4 | len4 | weight8 (MIMIC_SLOT_STRIDE)
 	headerLen  = 24  // MIMIC_HEADER_LEN
-	textCap    = 512 // bytes per slot text (snippets display <=96; skeletons read the head)
+	// No text cap: preserve FULL TextSlot fidelity (owner directive 2026-12-09:
+	// "по смыслу и логике а не по тому что получилось когда то"). Actions[],
+	// Gate conditions, Links[], Metadata are executable semantics — dropping
+	// them kills distilled pattern integration. SUGARTHRILL snippets still
+	// truncate at display time (<=96 bytes in exec_sugarthrill); the pool holds
+	// everything for EXECUTE_PATTERN and skeleton generation.
 )
 
-func slotText(s *mesh.TextSlot) string {
-	// invariant + context (+ first action line) — the searchable / skeleton content
-	t := s.Invariant
+// slotFull serializes the COMPLETE TextSlot as structured markdown — the same
+// format ParseTextSlot reads back. This preserves every field: ID (for lookup),
+// Domain, Invariant, Context, ALL Actions[] lines, Gate conditions, Links[],
+// Embedding reference, Metadata. EXECUTE_PATTERN parses this to extract the
+// action sequence; mimicore_skeleton uses Invariant+Context+Actions as the
+// pre-built skeleton with {{VAR}} fill points.
+func slotFull(s *mesh.TextSlot) string {
+	var b []byte
+	b = append(b, "# Slot: "...)
+	b = append(b, s.ID...)
+	b = append(b, '\n')
+	if s.Domain != "" {
+		b = append(b, "## Domain\n"...)
+		b = append(b, s.Domain...)
+		b = append(b, '\n')
+	}
+	if s.Invariant != "" {
+		b = append(b, "## Invariant\n"...)
+		b = append(b, s.Invariant...)
+		b = append(b, '\n')
+	}
 	if s.Context != "" {
-		if t != "" {
-			t += "\n"
-		}
-		t += s.Context
+		b = append(b, "## Context\n"...)
+		b = append(b, s.Context...)
+		b = append(b, '\n')
 	}
-	if len(s.Actions) > 0 && s.Actions[0] != "" {
-		if t != "" {
-			t += "\n"
+	if len(s.Actions) > 0 {
+		b = append(b, "## Actions\n"...)
+		for _, a := range s.Actions {
+			b = append(b, "- "...)
+			b = append(b, a...)
+			b = append(b, '\n')
 		}
-		t += s.Actions[0]
 	}
-	return t
+	for _, l := range s.Links {
+		if l.TargetID == "" {
+			continue
+		}
+		b = append(b, "## Link\n"...)
+		b = append(b, "- target: "...)
+		b = append(b, l.TargetID...)
+		b = append(b, " relation: "...)
+		b = append(b, l.Relation...)
+		if l.Weight > 0 {
+			b = append(b, " weight: "...)
+			b = append([]byte(fmt.Sprintf("%.2f", l.Weight)), b...)
+		}
+		b = append(b, '\n')
+	}
+	for k, v := range s.Metadata {
+		if k == "source" || k == "severity" {
+			continue // already covered or noise
+		}
+		b = append(b, "## Meta:"...)
+		b = append(b, k...)
+		b = append(b, '\n')
+		b = append(b, v...)
+		b = append(b, '\n')
+	}
+	return string(b)
 }
 
 func main() {
@@ -71,14 +120,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// texts (capped) + pool size
+	// texts (FULL fidelity — no truncation) + pool size
 	texts := make([][]byte, len(slots))
 	poolSize := 0
 	for i, s := range slots {
-		t := []byte(slotText(s))
-		if len(t) > textCap {
-			t = t[:textCap]
-		}
+		t := []byte(slotFull(s))
 		texts[i] = t
 		poolSize += len(t)
 	}

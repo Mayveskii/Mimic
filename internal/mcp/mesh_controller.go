@@ -126,6 +126,9 @@ func (h *MeshController) HandleMeshStatus() map[string]interface{} {
 }
 
 // HandleExecutePattern runs ActionBytes from a mesh slot via C-core.
+// Checks text-native slots (ADR-005, 13282 distilled patterns) FIRST — they
+// carry Actions[] sequences that EXECUTE_PATTERN parses natively. Falls back
+// to gob PatternSlot.ActionBytes for legacy slots.
 func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[string]interface{} {
 	if h.registry == nil {
 		return meshError("mesh not initialized")
@@ -134,6 +137,18 @@ func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[s
 	slotID, _ := args["slot_id"].(string)
 	if slotID == "" {
 		return meshError("'slot_id' is required")
+	}
+
+	// PR1 fix: check text-native slots first (primary surface for distilled patterns)
+	if ts := h.registry.LookupTextSlotByID(slotID); ts != nil {
+		// Build full TextSlot markdown for C-core EXECUTE_PATTERN native parsing
+		md := string(ts.ToMarkdown())
+		fmt.Fprintf(os.Stderr, "[EXECUTE_PATTERN] slot=%s markdown_len=%d actions_count=%d has_actions_header=%v\n",
+			slotID, len(md), len(ts.Actions), strings.Contains(md, "## Actions"))
+		result := cgo.ExecutePatternWithTextSlot(slotID, md)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
 	}
 
 	slot, sm := h.registry.LookupSlotByID(slotID)
@@ -149,10 +164,8 @@ func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[s
 		}
 	}
 
-	// Decode ActionBytes using the embryo binary patch decoder
 	decoded, err := mesh.FormatActionBytes(slot.ActionBytes)
 	if err != nil {
-		// Fallback to hex dump for unknown formats
 		actionHex := fmt.Sprintf("%x", slot.ActionBytes)
 		if len(actionHex) > 800 {
 			actionHex = actionHex[:800] + "... [truncated, total " + fmt.Sprintf("%d", len(slot.ActionBytes)) + " bytes]"

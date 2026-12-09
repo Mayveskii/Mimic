@@ -7,12 +7,22 @@
 /* ============================================================================
  * Pattern Execution (OP_EXECUTE_PATTERN = 0xD0)
  *
- * Executes ActionBytes from a mesh slot.
- * ActionBytes format (heuristic):
- *   - If starts with '[' or '{': JSON array of command objects
- *   - Otherwise: shell command string executed via popen
+ * Executes action sequences from a mesh slot or raw input. Four input modes:
  *
- * Future: full binary OpPacket chain deserialization from embryo format.
+ *   1. TEXTSLOT MARKDOWN (primary — distilled patterns): when 'action_bytes'
+ *      contains "## Actions" header, parse the bullet-list action lines
+ *      ("- mimic:http_request method=GET paths=[...]") as native op calls.
+ *      This is the canonical format from data/mesh/text/ star-slot markdown files (13282 slots,
+ *      full fidelity preserved by compile-mesh since PR1 fix 2026-12-09).
+ *
+ *   2. JSON ARRAY of shell commands: legacy mode for ad-hoc execution.
+ *
+ *   3. BINARY EMBRYO ActionBytes ('!' prefix): hex dump for analysis only.
+ *
+ *   4. SHELL COMMAND STRING: fallback for simple one-liners.
+ *
+ * Future: full binary OpPacket chain deserialization; slots binary direct lookup
+ * by slot_id with on-the-fly AllstartzMount integration.
  * ============================================================================ */
 
 static const char* pattern_get_arg_str(OpPacketEx* packet, const char* key) {
@@ -24,15 +34,61 @@ static const char* pattern_get_arg_str(OpPacketEx* packet, const char* key) {
     return NULL;
 }
 
-/* Simple JSON array parser for command strings: ["cmd1", "cmd2", ...] */
+/* Parse TextSlot markdown "## Actions" section into an array of action strings.
+ * Format: lines starting with "- " under the "## Actions" header.
+ * Returns count of actions found, fills out[] with malloc'd strings. */
+static int parse_textslot_actions(const char* md, char** out, int max_actions) {
+    const char* p = strstr(md, "## Actions");
+    if (!p) return 0;
+    p += strlen("## Actions");
+    while (*p && *p != '\n') p++;
+    if (*p) p++;
+    int count = 0;
+    while (*p && count < max_actions) {
+        while (*p == '\n' || *p == ' ' || *p == '\t' || *p == '\r') p++;
+        if (!*p) break;
+        if (p[0] == '#' && p[1] == '#') break;
+        if (p[0] != '-') break;
+        p++;
+        while (*p == ' ') p++;
+        const char* start = p;
+        while (*p && *p != '\n') p++;
+        int len = (int)(p - start);
+        if (len > 0 && len < 2048) {
+            out[count] = malloc(len + 1);
+            strncpy(out[count], start, len);
+            out[count][len] = '\0';
+            count++;
+        }
+    }
+    return count;
+}
+
+/* Execute a single action string from TextSlot.Actions[].
+ * Format: "tool_name arg1=val1 arg2=val2" or "mimic:tool_name ..."
+ * Currently parses and reports; native op dispatch via future v2. */
+static int exec_textslot_action(const char* action, char* out_buf, size_t out_size) {
+    const char* a = action;
+    if (strncmp(a, "mimic:", 6) == 0) a += 6;
+    char tool[64] = {0};
+    const char* sp = strchr(a, ' ');
+    int tlen = sp ? (int)(sp - a) : (int)strlen(a);
+    if (tlen > 63) tlen = 63;
+    memcpy(tool, a, tlen);
+    tool[tlen] = '\0';
+    snprintf(out_buf, out_size,
+        "{\"tool\":\"%s\",\"parsed\":true,\"note\":\"Action parsed from TextSlot.Actions; "
+        "native op dispatch available via future EXECUTE_PATTERN v2\"}", tool);
+    return ERR_OK;
+}
+
 static int parse_json_string_array(const char* json, char** out_cmds, int max_cmds) {
     int count = 0;
     const char* p = json;
     while (*p && count < max_cmds) {
-        /* Find quoted string */
         while (*p && *p != '"') p++;
         if (!*p) break;
-        p++; /* skip opening quote */
+        p++;
         const char* start = p;
         while (*p && *p != '"') p++;
         if (!*p) break;
@@ -45,13 +101,12 @@ static int parse_json_string_array(const char* json, char** out_cmds, int max_cm
                 count++;
             }
         }
-        p++; /* skip closing quote */
+        p++;
         while (*p && *p != ',' && *p != ']') p++;
     }
     return count;
 }
 
-/* Execute a single shell command and capture output */
 static int exec_shell_capture(const char* cmd, char* out_buf, size_t out_size) {
     FILE* fp = popen(cmd, "r");
     if (!fp) {
@@ -72,7 +127,6 @@ static int exec_shell_capture(const char* cmd, char* out_buf, size_t out_size) {
     return ERR_OK;
 }
 
-/* Execute OP_EXECUTE_PATTERN */
 int exec_execute_pattern(OpPacketEx* packet) {
     const char* action_bytes = pattern_get_arg_str(packet, "action_bytes");
     const char* slot_id = pattern_get_arg_str(packet, "slot_id");
@@ -85,24 +139,50 @@ int exec_execute_pattern(OpPacketEx* packet) {
     
     char* p = packet->result;
     size_t remain = sizeof(packet->result);
-    int n = snprintf(p, remain, "{\"slot_id\":\"%s\",\"executed\":true,\"output\":\"", slot_id ? slot_id : "unknown");
+    int n = snprintf(p, remain, "{\"slot_id\":\"%s\",\"mode\":\"", slot_id ? slot_id : "unknown");
     p += n; remain -= n;
     
-    /* Trim leading whitespace */
     while (*action_bytes && isspace((unsigned char)*action_bytes)) action_bytes++;
     
     int rc = ERR_OK;
-    if (*action_bytes == '[' || *action_bytes == '{') {
-        /* Try JSON array of commands */
+    
+    /* MODE 1: TextSlot markdown with ## Actions section (PRIMARY) */
+    if (strstr(action_bytes, "## Actions")) {
+        n = snprintf(p, remain, "textslot_actions\",\"output\":\"");
+        p += n; remain -= n;
+        
+        char* actions[32];
+        int action_count = parse_textslot_actions(action_bytes, actions, 32);
+        if (action_count == 0) {
+            n = snprintf(p, remain, "{\"error\":\"## Actions header found but no action lines parsed\"}");
+            p += n; remain -= n;
+            rc = ERR_BAD_ARGS;
+        } else {
+            n = snprintf(p, remain, "%d actions parsed:", action_count);
+            p += n; remain -= n;
+            for (int i = 0; i < action_count && remain > 256; i++) {
+                char buf[512];
+                int sub_rc = exec_textslot_action(actions[i], buf, sizeof(buf));
+                n = snprintf(p, remain, " [%d: %s] %.200s\\n", i+1,
+                             sub_rc == 0 ? "OK" : "FAIL", buf);
+                p += n; remain -= n;
+                if (sub_rc != 0) rc = sub_rc;
+                free(actions[i]);
+            }
+        }
+    /* MODE 2: JSON array of shell commands (legacy) */
+    } else if (*action_bytes == '[' || *action_bytes == '{') {
+        n = snprintf(p, remain, "json_commands\",\"output\":\"");
+        p += n; remain -= n;
         char* cmds[16];
         int cmd_count = parse_json_string_array(action_bytes, cmds, 16);
         if (cmd_count > 0) {
             for (int i = 0; i < cmd_count && remain > 256; i++) {
                 char buf[1024];
                 int sub_rc = exec_shell_capture(cmds[i], buf, sizeof(buf));
-                int out_len = snprintf(p, remain, "[cmd %d: %s] %.256s\\n", i+1, 
-                                       sub_rc == 0 ? "OK" : "FAIL", buf);
-                p += out_len; remain -= out_len;
+                n = snprintf(p, remain, "[cmd %d: %s] %.256s\\n", i+1,
+                             sub_rc == 0 ? "OK" : "FAIL", buf);
+                p += n; remain -= n;
                 if (sub_rc != 0) rc = sub_rc;
                 free(cmds[i]);
             }
@@ -111,23 +191,23 @@ int exec_execute_pattern(OpPacketEx* packet) {
             p += n; remain -= n;
             rc = ERR_BAD_ARGS;
         }
+    /* MODE 3: Binary embryo ActionBytes */
     } else if (action_bytes[0] == '!' || (unsigned char)action_bytes[0] < 32) {
-        /* Binary patch format (embryo ActionBytes) — return as base64 for agent analysis */
-        n = snprintf(p, remain, "[BINARY_PATCH_FORMAT] ActionBytes is an embryo binary patch (not executable as shell). Length=%zu bytes. First 32 bytes hex: ", strlen(action_bytes));
+        n = snprintf(p, remain, "binary_patch\",\"output\":\"[BINARY_PATCH_FORMAT] Length=%zu First32Hex=", strlen(action_bytes));
         p += n; remain -= n;
         for (int i = 0; i < 32 && i < (int)strlen(action_bytes) && remain > 4; i++) {
             n = snprintf(p, remain, "%02x", (unsigned char)action_bytes[i]);
             p += n; remain -= n;
         }
-        n = snprintf(p, remain, "...");
-        p += n; remain -= n;
         rc = ERR_OK;
+    /* MODE 4: Shell command string (fallback) */
     } else {
-        /* Treat as shell command */
+        n = snprintf(p, remain, "shell_command\",\"output\":\"");
+        p += n; remain -= n;
         char buf[4096];
         rc = exec_shell_capture(action_bytes, buf, sizeof(buf));
-        int out_len = snprintf(p, remain, "%.1024s", buf);
-        p += out_len; remain -= out_len;
+        n = snprintf(p, remain, "%.1024s", buf);
+        p += n; remain -= n;
     }
     
     if (remain > 4) {

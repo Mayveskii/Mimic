@@ -298,6 +298,22 @@ func (mr *MeshRegistry) LookupSlotByID(id string) (*PatternSlot, *SemanticMap) {
 	}
 	return nil, nil
 }
+
+// LookupTextSlotByID finds a text-native slot (ADR-005) by its hex ID.
+// Text-native slots live outside Maps and are the primary surface for
+// distilled patterns (13282 slots as of 2026-12-09). Returns the full
+// TextSlot including Actions[], Links[], Metadata — everything EXECUTE_PATTERN
+// needs for native action sequence execution.
+func (mr *MeshRegistry) LookupTextSlotByID(id string) *TextSlot {
+	mr.mu.RLock()
+	defer mr.mu.RUnlock()
+	for _, ts := range mr.textSlots {
+		if ts.ID == id {
+			return ts
+		}
+	}
+	return nil
+}
 func (mr *MeshRegistry) LoadAllGraphs(dir string) error {
 	// ADR-005: prefer text-native slots if data/mesh/text/ exists
 	textDir := filepath.Join(dir, "..", "text")
