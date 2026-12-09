@@ -90,25 +90,30 @@ func (mr *MeshRegistry) Query(queryText string, topK int, embedFn EmbedFunc, flo
 	// Fallback to local mesh if qdrant unavailable or returned few results
 	if len(allResults) < 3 {
 		if len(mr.textSlots) > 0 {
-			// ADR-005: text-native fallback
-			for _, ts := range mr.textSlots {
-				sim := CosineSimilarityInt8(queryEmbed, ts.Embed)
-				// proven-experience weight: .git history and # comments (1.5)
-				w := ts.Weight
-				if w <= 0 {
-					w = 1.0
+			// ADR-005: text-native slots. C-core fast scan over the compiled
+			// slots.bin when configured (µs), Go linear loop otherwise (ms).
+			if fr, ok := mr.FastTextScan(queryText, topK); ok {
+				allResults = append(allResults, fr...)
+			} else {
+				for _, ts := range mr.textSlots {
+					sim := CosineSimilarityInt8(queryEmbed, ts.Embed)
+					// proven-experience weight: .git history and # comments (1.5)
+					w := ts.Weight
+					if w <= 0 {
+						w = 1.0
+					}
+					allResults = append(allResults, LookupResult{
+						Slot: PatternSlot{
+							ID:        ts.ID,
+							Invariant: ts.Invariant,
+							DomainID:  ts.Domain,
+							Task:      ts.Context,
+						},
+						Similarity: sim * w,
+						MapName:    ts.Domain,
+						Weight:     w,
+					})
 				}
-				allResults = append(allResults, LookupResult{
-					Slot: PatternSlot{
-						ID:        ts.ID,
-						Invariant: ts.Invariant,
-						DomainID:  ts.Domain,
-						Task:      ts.Context,
-					},
-					Similarity: sim * w,
-					MapName:    ts.Domain,
-					Weight:     w,
-				})
 			}
 		} else if len(mr.Maps) > 0 {
 			// Legacy gob fallback

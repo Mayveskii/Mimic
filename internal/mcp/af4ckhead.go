@@ -31,7 +31,12 @@ func NewHead(reg *mesh.MeshRegistry) *Head {
 // mesh (e.g. 842,505 runtime slots) than the Go text-native registry. Optional and
 // strictly additive: when empty or the file is absent, the head behaves exactly as before
 // (Go registry only). Acceptance never moves here — see sugarthrillMoves.
-func (h *Head) SetSlotsPath(path string) { h.slotsPath = path }
+func (h *Head) SetSlotsPath(path string) {
+	h.slotsPath = path
+	if h.registry != nil {
+		h.registry.SetSlotsPath(path) // same compiled mesh feeds the registry fast scan
+	}
+}
 
 // sugarthrillMoves returns supplementary candidate context from the C-core sugarthrill
 // scan over slots.bin. Augmentation only: these candidates are surfaced as proven-area
@@ -60,6 +65,22 @@ func (h *Head) sugarthrillMoves(queryText string, topK int) []map[string]interfa
 	return moves
 }
 
+// fastScan runs the HEAD_ADVISE candidate search through the C-core sugarthrill
+// scan over the compiled slots.bin (mmap, µs) instead of the Go linear loop over
+// every text slot (ms). Semantics are identical to the registry text-native
+// fallback: candidates map 1:1 to textSlots (same loader, same lexical order —
+// see TextSlotAt), ranking is by raw*weight (sugar path is not passed here, so
+// no reinforcement pollutes the score), and the acceptance floor below still
+// uses RAW cosine recomputed exactly on the returned candidates. Returns false
+// when the fast path is unavailable (no slots.bin, empty registry, scan error)
+// and the caller falls back to the registry query unchanged.
+func (h *Head) fastScan(queryText string, topK int) ([]mesh.LookupResult, bool) {
+	if h.slotsPath == "" || h.registry == nil {
+		return nil, false
+	}
+	return h.registry.FastTextScan(queryText, topK)
+}
+
 // AdviseStep returns the best known move for a step: embed → mesh top-k
 // (ranks by similarity*weight) → recommendation + control prefix, but only
 // when the best candidate clears the semantic acceptance threshold. Below the
@@ -83,17 +104,25 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 		minSimilarity = 0.45 // raw-similarity acceptance floor for a known area
 	}
 
-	result, err := h.registry.Query(queryText, topK, func(text string) [384]int8 {
-		emb, err := cgo.EmbedLocalInt8(text)
+	var results []mesh.LookupResult
+	fast := false
+	if fr, ok := h.fastScan(queryText, topK); ok {
+		results = fr // C-core scan over compiled slots.bin — the µs path
+		fast = true
+	} else {
+		result, err := h.registry.Query(queryText, topK, func(text string) [384]int8 {
+			emb, err := cgo.EmbedLocalInt8(text)
+			if err != nil {
+				return [384]int8{}
+			}
+			return emb
+		}, nil, nil)
 		if err != nil {
-			return [384]int8{}
+			return nil, err
 		}
-		return emb
-	}, nil, nil)
-	if err != nil {
-		return nil, err
+		results = result.Results
 	}
-	if len(result.Results) == 0 {
+	if len(results) == 0 {
 		return map[string]interface{}{
 			"recommendation": "unknown_step",
 			"reason":         "no proven slot in the Go text registry for this step — compute it (C-mesh candidates, if any, are listed in moves)",
@@ -102,8 +131,8 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 		}, nil
 	}
 
-	moves := make([]map[string]interface{}, 0, len(result.Results))
-	for _, r := range result.Results {
+	moves := make([]map[string]interface{}, 0, len(results))
+	for _, r := range results {
 		inv := r.Slot.Invariant
 		if len(inv) > 160 {
 			inv = inv[:157] + "..."
@@ -119,12 +148,14 @@ func (h *Head) AdviseStep(queryText string, topK int, minSimilarity float64) (ma
 	}
 
 	// Augment candidate context with the C-core sugarthrill fast-path (richer slots.bin
-	// mesh). Supplementary only — the acceptance decision below still uses the Go registry's
-	// RAW-similarity floor, so the head never invents a best move from the C scan alone.
-	moves = append(moves, h.sugarthrillMoves(queryText, topK)...)
+	// mesh). Supplementary only — and skipped when the fast path already produced the
+	// moves from the same scan (no double-reporting of identical slots).
+	if !fast {
+		moves = append(moves, h.sugarthrillMoves(queryText, topK)...)
+	}
 
 	// Best move = top slot by weighted similarity (good attracts good).
-	best := result.Results[0]
+	best := results[0]
 
 	// Raw similarity of the area. In the text-native fallback the registry
 	// reports Weighted = CosineSim * Weight, so raw = reported / weight.

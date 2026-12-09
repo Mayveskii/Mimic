@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -153,6 +155,113 @@ func selfUpdate() error {
 	return nil
 }
 
+// callDaemon is the ts/bash-layer entry: one tool call against the running
+// TCP daemon (mimic serve --tcp). Frontier-native cost: mesh is already mapped
+// in the daemon, so a call is a localhost roundtrip (~ms), not a process spawn
+// plus C-core bootstrap (~250ms). Fail-closed: no daemon, no silent fallback —
+// the caller gets a clear error telling how to start it.
+//
+// usage: mimic call <TOOL> ['<json-args>'] [--addr host:port]
+// env:   MIMIC_TCP_ADDR overrides the default 127.0.0.1:1337
+func callDaemon(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: mimic call <TOOL> ['<json-args>'] [--addr host:port]")
+	}
+	tool := args[0]
+	rawArgs := "{}"
+	rest := args[1:]
+	if len(rest) > 0 && rest[0] != "--addr" {
+		rawArgs = rest[0]
+		rest = rest[1:]
+	}
+	var toolArgs json.RawMessage
+	if err := json.Unmarshal([]byte(rawArgs), &toolArgs); err != nil {
+		return fmt.Errorf("invalid json args: %w", err)
+	}
+	addr := os.Getenv("MIMIC_TCP_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:1337"
+	}
+	for i := 0; i+1 < len(rest); i++ {
+		if rest[i] == "--addr" {
+			addr = rest[i+1]
+		}
+	}
+
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		return fmt.Errorf("daemon unreachable at %s (%v) — start it: mimic serve --tcp %s", addr, err, addr)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(120 * time.Second))
+
+	send := func(id int, method string, params interface{}) error {
+		b, err := json.Marshal(map[string]interface{}{
+			"jsonrpc": "2.0", "id": id, "method": method, "params": params,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = conn.Write(append(b, '\n'))
+		return err
+	}
+	reader := bufio.NewReader(conn)
+	recv := func(id int) (map[string]interface{}, error) {
+		for {
+			line, err := reader.ReadBytes('\n')
+			if err != nil {
+				return nil, err
+			}
+			var msg map[string]interface{}
+			if json.Unmarshal(line, &msg) != nil {
+				continue
+			}
+			if mid, ok := msg["id"].(float64); ok && int(mid) == id {
+				return msg, nil
+			}
+		}
+	}
+
+	if err := send(1, "initialize", map[string]interface{}{
+		"protocolVersion": "2024-11-05", "capabilities": map[string]interface{}{},
+		"clientInfo": map[string]string{"name": "mimic-call", "version": version},
+	}); err != nil {
+		return err
+	}
+	if _, err := recv(1); err != nil {
+		return fmt.Errorf("initialize: %w", err)
+	}
+	if err := send(2, "tools/call", map[string]interface{}{
+		"name": tool, "arguments": toolArgs,
+	}); err != nil {
+		return err
+	}
+	resp, err := recv(2)
+	if err != nil {
+		return fmt.Errorf("tools/call: %w", err)
+	}
+	if merr, ok := resp["error"].(map[string]interface{}); ok {
+		return fmt.Errorf("rpc error: %v", merr["message"])
+	}
+	result, _ := resp["result"].(map[string]interface{})
+	if isErr, _ := result["isError"].(bool); isErr {
+		for _, c := range result["content"].([]interface{}) {
+			if m, ok := c.(map[string]interface{}); ok {
+				fmt.Fprintln(os.Stderr, m["text"])
+			}
+		}
+		return fmt.Errorf("tool %s reported an error", tool)
+	}
+	for _, c := range result["content"].([]interface{}) {
+		if m, ok := c.(map[string]interface{}); ok {
+			if t, ok := m["text"].(string); ok {
+				fmt.Println(t)
+			}
+		}
+	}
+	return nil
+}
+
 func determineWorkingDir() string {
 	// Priority 1: explicit env override (for containers, systemd, etc.)
 	if dir := os.Getenv("MIMIC_WORKING_DIR"); dir != "" {
@@ -198,6 +307,14 @@ func main() {
 
 	if len(os.Args) > 1 && os.Args[1] == "version" {
 		fmt.Printf("mimic %s (commit %s, built %s)\n", version, commit, date)
+		return
+	}
+
+	if len(os.Args) > 1 && os.Args[1] == "call" {
+		if err := callDaemon(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "mimic call: %v\n", err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -259,5 +376,6 @@ func main() {
 	fmt.Println("mimic — MCP server for AI agent tool orchestration")
 	fmt.Println("Usage: mimic serve")
 	fmt.Println("       mimic serve --tcp :1337")
+	fmt.Println("       mimic call <TOOL> ['<json-args>']  — one call against the running TCP daemon")
 	fmt.Println("See specs/ for project documentation and architecture.")
 }
