@@ -17,7 +17,7 @@ typedef struct {
     int step_count;
 } SkillContract;
 
-#define SKILL_CONTRACT_COUNT 4
+#define SKILL_CONTRACT_COUNT 5
 
 static const SkillContract g_skill_contracts[] = {
     {
@@ -63,6 +63,17 @@ static const SkillContract g_skill_contracts[] = {
         .invariants = "Change is minimal and targeted (not refactoring)\nTests confirm fix works\nCommit message indicates urgency",
         .never_rules = "NEVER include unrelated changes in hotfix\nNEVER skip testing even under pressure\nNEVER hotfix without reproduction",
         .step_count = 5,
+    },
+    {
+        .name = "codebase_search_find",
+        .name_hash = 0xBA4C887Cu,
+        .when_to_use = "Need to find where a specific constant/function/pattern is defined in the codebase\nTask references internal implementation details not in public docs\nVerifying behavior by reading actual source code",
+        .when_not_to_use = "Information available from public API documentation\nSymbol name already known and indexed (use QUERY_SYMBOL directly)\nCodebase too large for FTS multi-word queries (use single keywords)",
+        .preconditions = "PROJECT_MAP indexed for target repository\nSearch terms are single words or short phrases (FTS AND-gate limitation)",
+        .procedure_json = "[{\"step\": 1, \"op\": \"PROJECT_MAP_SEARCH_TEXT\", \"params\": {\"query\": \"<single_keyword_or_short_phrase>\"}, \"expect\": \"file paths containing the term; if 0 results try synonym or single word\"}, {\"step\": 2, \"op\": \"SYS_FILE_EXISTS\", \"params\": {\"path\": \"<top_result_path>\"}, \"expect\": \"confirm file exists before reading\"}, {\"step\": 3, \"op\": \"SYS_FILE_READ\", \"params\": {\"path\": \"<confirmed_path>\"}, \"expect\": \"extract exact constant/formula/implementation from source\"}]",
+        .invariants = "Found value matches source code exactly (no hallucinated constants)\nFile path resolved from search results (not guessed)\nSearch query avoids multi-word AND-gate pitfall",
+        .never_rules = "NEVER guess constants without reading source\nNEVER use multi-word FTS queries expecting OR semantics\nNEVER read files not confirmed by search results",
+        .step_count = 3,
     },
 };
 
