@@ -14,8 +14,9 @@ percentages were never measured.** They are removed. Only what is below is claim
 |---|--------|-------|------|
 | 1 | [File Operations](recipes/01-file-operations.md) | `SYS_FILE_READ`, `SYS_FILE_EXISTS`, `HASH_SHA256` | single tool |
 | 2 | [Git Workflow](recipes/02-git-workflow.md) | `GIT_STATUS`, `GIT_DIFF`, `GIT_ADD`, `GIT_COMMIT` | tool chain |
+| 3 | [Head-Advise Frontier Loop](recipes/03-head-advise-frontier-loop.md) | `HEAD_ADVISE`, `VERIFY_STATE` over TCP daemon from bash/ts | agent loop |
 
-Recipes 3–6 (Build & Test, Code Analysis, Batch Processing, K8s) are **not written**.
+Recipes 4–6 (Build & Test, Code Analysis, Batch Processing, K8s) are **not written**.
 Add them only with real, measured output from actual runs — no estimated "% saved".
 
 ## How to use
