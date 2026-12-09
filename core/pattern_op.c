@@ -56,6 +56,37 @@ static const SkillContract* find_skill_contract(const char* name) {
     return NULL;
 }
 
+
+/* Escape a C string for safe embedding in JSON string values.
+ * Handles: \ " \n \r \t and control characters < 0x20.
+ * Returns malloc'd escaped string; caller must free. */
+static char* json_escape(const char* s) {
+    if (!s) return NULL;
+    size_t len = strlen(s);
+    /* Worst case: every char becomes \uXXXX (6 chars) */
+    char* out = malloc(len * 6 + 1);
+    if (!out) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '"': out[j++] = '\\'; out[j++] = '"'; break;
+            case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '\n': out[j++] = '\\'; out[j++] = 'n'; break;
+            case '\r': out[j++] = '\\'; out[j++] = 'r'; break;
+            case '\t': out[j++] = '\\'; out[j++] = 't'; break;
+            default:
+                if (c < 0x20) {
+                    j += snprintf(out + j, 7, "\\u%04x", c);
+                } else {
+                    out[j++] = c;
+                }
+        }
+    }
+    out[j] = '\0';
+    return out;
+}
+
 /* Parse TextSlot markdown "## Actions" section into an array of action strings.
  * Format: lines starting with "- " under the "## Actions" header.
  * Returns count of actions found, fills out[] with malloc'd strings. */
@@ -275,17 +306,23 @@ int exec_execute_pattern(OpPacketEx* packet) {
             packet->result_len = strlen(packet->result);
             return ERR_BAD_ARGS;
         }
+        char* esc_wtu = json_escape(sc->when_to_use);
+        char* esc_wnt = json_escape(sc->when_not_to_use);
+        char* esc_pre = json_escape(sc->preconditions);
+        char* esc_proc = json_escape(sc->procedure_json);
         char* p2 = packet->result;
-        size_t rem2 = sizeof(packet->result);
-        int n2 = snprintf(p2, rem2,
-            "{\"skill\":\"%s\",\"mode\":\"contract_lookup\","
-            "\"when_to_use\":\"%.200s\",\"when_not_to_use\":\"%.200s\","
-            "\"preconditions\":\"%.200s\",\"step_count\":%d,"
-            "\"procedure_preview\":\"%.300s\"}",
-            sc->name, sc->when_to_use, sc->when_not_to_use,
-            sc->preconditions, sc->step_count, sc->procedure_json);
-        p2 += n2; rem2 -= n2;
-        if (rem2 > 4) snprintf(p2, rem2, "}");
+        snprintf(p2, sizeof(packet->result),
+            "{\"skill\":\"%s\",\"mode\":\"contract_lookup\"," 
+            "\"when_to_use\":\"%s\",\"when_not_to_use\":\"%s\","
+            "\"preconditions\":\"%s\",\"step_count\":%d,"
+            "\"procedure_preview\":\"%s\"}",
+            sc->name,
+            esc_wtu ? esc_wtu : "",
+            esc_wnt ? esc_wnt : "",
+            esc_pre ? esc_pre : "",
+            sc->step_count,
+            esc_proc ? esc_proc : "");
+        free(esc_wtu); free(esc_wnt); free(esc_pre); free(esc_proc);
         packet->result_len = strlen(packet->result);
         return ERR_OK;
     }
