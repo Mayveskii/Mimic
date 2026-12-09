@@ -322,7 +322,23 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 		}
 
 		// Fast path: direct execution via cgo (bypass orchestrator for simple tool calls)
-		pkt, err := cgo.PacketFromToolCall(params.Name, params.Arguments)
+		// Auto-inject slots_path and map query->text for SUGARTHRILL
+		args := params.Arguments
+		if params.Name == "SUGARTHRILL" {
+			if _, ok := args["slots_path"]; !ok {
+				sp := resolveSlotsBin(s.workingDir)
+				if sp != "" {
+					args["slots_path"] = sp
+				}
+			}
+			// Map 'query' to 'text' for C-core compatibility
+			if q, ok := args["query"].(string); ok {
+				args["text"] = q
+				delete(args, "query")
+			}
+		}
+		
+		pkt, err := cgo.PacketFromToolCall(params.Name, args)
 		if err != nil {
 			resp.Error = &JSONRPCError{Code: -32602, Message: "Unknown tool: " + params.Name}
 			return resp
