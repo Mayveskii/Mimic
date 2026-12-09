@@ -17,6 +17,7 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
 9. **LOGIC FIRST THEN ACTION** — always plan and reason before executing. Analyze dialogue history index rules don't skip owner directives. If owner says "do X" don't drift into "but what about Y". Complete the ordered steps exactly as specified.
 10. **FULL FRONTIER LANDSCAPE MANDATORY** — every component decision must reference the COMPLETE list of frontier systems documented in this file's "Frontier Landscape" section. Do not narrow to a subset. Check the full section before making any comparison.
 11. **DATA SOURCES ARE ASSET NOT NOISE** — data/sources contains OCR benchmark results metrics that provide advantage for task solving through semantic comment analysis. Don't treat as junk to exclude but separate indexing layer that extracts insights from annotations metadata.
+12. **READ FILES BEFORE ANSWERING ABOUT THEM** — never describe script functionality database schema file contents without first reading actual source code. If owner asks "what does X do" answer must be based on verified content not assumptions documentation comments or memory of previous sessions. Always use read tool before making claims about any file in repository.
 
 ## Frontier-Oriented Workflow Rules (Owner Directive 2026-12-09)
 
