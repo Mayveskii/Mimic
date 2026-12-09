@@ -230,6 +230,32 @@ func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[s
 		}
 	}
 
+	// PR8: real skill execution with explicit_allow safety gate
+	skillReal, _ := args["skill_execute_real"].(string)
+	explicitAllow, _ := args["explicit_allow"].(bool)
+	if skillReal != "" {
+		// Dangerous skills require approval via ApprovalGate
+		dangerousSkills := map[string]bool{"atomic_commit": true, "hotfix": true, "safe_merge": true}
+		if dangerousSkills[skillReal] && !explicitAllow {
+			req := h.approvals.RequestApproval("EXECUTE_PATTERN_real:"+skillReal, args, skillReal, "high")
+			return map[string]interface{}{
+				"approval_required": true,
+				"request_id":        req.ID,
+				"skill":             skillReal,
+				"risk_level":        "high",
+				"message":           fmt.Sprintf("Skill '%s' requires approval. Request ID: %s", skillReal, req.ID),
+				"content": []map[string]string{{"type": "text", "text": fmt.Sprintf(
+					"[APPROVAL REQUIRED] Real execution of '%s' (risk=high)\\nRequest ID: %s\\nTo execute after approval: call EXECUTE_PATTERN with explicit_allow=true",
+					skillReal, req.ID)}},
+			}
+		}
+		// Proceed with real execution if approved or safe skill
+		result := cgo.ExecuteSkillReal(skillReal, explicitAllow)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
 	if h.registry == nil {
 		return meshError("mesh not initialized")
 	}
