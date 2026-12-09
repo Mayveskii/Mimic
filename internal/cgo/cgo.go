@@ -239,29 +239,20 @@ func ExecuteOrchestrator(args map[string]interface{}) (map[string]interface{}, e
 		return nil, err
 	}
 
-	// Parse result JSON into Go map (result is nested in "content" text array)
-	text := ""
-	if len(cr.Result) > 0 {
-		var resp struct {
-			Result struct {
-				Text string `json:"text"`
-			} `json:"result"`
-		}
-		_ = json.Unmarshal([]byte(cr.Result), &resp) // ignore error; fallback below
-		text = resp.Result.Text
-		if text == "" {
-			text = cr.Result
-		}
-	}
-
+	// Parse result JSON from C-core (orchestrator writes to packet->result)
 	var out map[string]interface{}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		return nil, fmt.Errorf("orchestrator returned non-JSON result: %s", text[:min(len(text), 200)])
+	if len(cr.Result) > 0 {
+		if err := json.Unmarshal([]byte(cr.Result), &out); err != nil {
+			// Not valid JSON - wrap as plain result
+			out = map[string]interface{}{"raw_result": cr.Result}
+		}
+	} else {
+		// Empty result - return error info
+		out = map[string]interface{}{
+			"error": "orchestrator returned empty result",
+			"valid": cr.Valid,
+		}
 	}
-	out["_valid"] = cr.Valid
-	out["_error_code"] = cr.ErrorCode
-	out["_energy_used"] = float32(cr.EnergyUsed)
-	out["_latency_us"] = float32(cr.LatencyUS)
 
 	return out, nil
 }

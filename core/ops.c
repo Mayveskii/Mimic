@@ -21,6 +21,16 @@
 #include <sys/wait.h>
 
 /* ============================================================================
+ * Orchestrator function prototypes (defined in orchestrator.c)
+ * ============================================================================ */
+extern int exec_orch_classify(OpPacketEx* packet);
+extern int exec_orch_plan(OpPacketEx* packet);
+extern int exec_orch_validate(OpPacketEx* packet);
+extern int exec_orch_exec(OpPacketEx* packet);
+extern int exec_orch_verify(OpPacketEx* packet);
+extern int exec_orch_respond(OpPacketEx* packet);
+
+/* ============================================================================
  * Command execution with output capture
  * ============================================================================ */
 static int exec_cmd_capture(OpPacketEx* packet, const char* cmd) {
@@ -1881,46 +1891,6 @@ static int exec_sess_snapshot(OpPacketEx* packet) {
 static int exec_sess_compress(OpPacketEx* packet) {
     (void)packet;
     /* Session compression delegated to rtk filter pipeline */
-    return ERR_OK;
-}
-
-static int exec_orch_classify(OpPacketEx* packet) {
-    (void)packet;
-    /* Classification is pre-execution step; stub for now */
-    return ERR_OK;
-}
-
-static int exec_orch_plan(OpPacketEx* packet) {
-    (void)packet;
-    /* Planning generates OpPacket chain; execution-time no-op */
-    return ERR_OK;
-}
-
-static int exec_orch_validate(OpPacketEx* packet) {
-    const char* patch_path = arg_value_string(packet, "patch_path");
-    if (patch_path) {
-        char* argv[] = {"git", "apply", "--check", (char*)patch_path, NULL};
-        return execve_cmd(packet, "git", argv, NULL);
-    }
-    /* If no patch_path, validation is assumed to have passed in planning phase */
-    return ERR_OK;
-}
-
-static int exec_orch_exec(OpPacketEx* packet) {
-    (void)packet;
-    /* Chain execution is handled by ops_execute_chain caller */
-    return ERR_OK;
-}
-
-static int exec_orch_verify(OpPacketEx* packet) {
-    const char* dir = arg_value_string(packet, "dir");
-    char* argv[] = {"go", "test", "-count=1", "-timeout", "60s", "./...", NULL};
-    return execve_cmd(packet, "go", argv, dir);
-}
-
-static int exec_orch_respond(OpPacketEx* packet) {
-    (void)packet;
-    /* Response formatting is Go-layer responsibility */
     return ERR_OK;
 }
 
