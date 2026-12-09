@@ -13,6 +13,7 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
 5. Every non-trivial decision = ADR (docs/adr/, currently 0001-0015)
 6. Compile before execute — trajectories become skill prefabs, never re-derived per task
 7. Fail-closed safety — timeouts deny, coverage gaps declare honestly
+8. **AGENT DIRECTLY USES MIMIC TOOLS** — assistant personally calls bin/mimic via shell for each workflow step. Not qwen, not harness, not colibri. The agent IS the user of Mimic tools during development and optimization work. Every tool call shows real C-core output with measured latencies.
 
 ## Frontier-Oriented Workflow Rules (Owner Directive 2026-12-09)
 
