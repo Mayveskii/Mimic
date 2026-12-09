@@ -57,3 +57,4 @@ core/*_runner
 # Distillation staging: cloned upstream domain repos (~4 GB, untracked).
 # Excluded from the go module via data/sources/go.mod (nested-module boundary).
 data/sources/
+data/mesh/slots.bin
