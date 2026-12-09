@@ -206,9 +206,8 @@ func parseGoAST(data []byte, filename string) (symbols []Symbol, imports []strin
 			}
 			if d.Recv != nil && len(d.Recv.List) > 0 {
 				sym.Type = "method"
-				if d.Recv.List[0].Type != nil {
-					sym.Signature = formatMethodRecv(d.Recv.List[0].Type) + "." + sym.Signature
-				}
+				// sig already carries the receiver (formatFuncSig writes it) —
+				// prepending again produced '*Head.*Head.func Name(...)'.
 			}
 			symbols = append(symbols, sym)
 		case *ast.GenDecl:
