@@ -210,6 +210,97 @@ static int parse_procedure_ops(const char* json, char** out, int max_ops) {
     return count;
 }
 
+
+/* Extract a single "key":"value" pair from a JSON-like string starting at *pp.
+ * Returns malloc'd value string, advances *pp past the closing quote.
+ * Handles escaped quotes inside strings. Returns NULL if not found/malformed. */
+static char* extract_json_string(const char** pp) {
+    const char* p = *pp;
+    /* Skip whitespace */
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p != '"') return NULL;
+    p++; /* skip opening quote */
+    
+    size_t cap = 512;
+    char* buf = malloc(cap);
+    if (!buf) return NULL;
+    size_t len = 0;
+    
+    while (*p && *p != '"' && len < cap - 1) {
+        if (*p == '\\' && *(p+1)) {
+            /* Escaped character */
+            p++;
+            if (*p == 'n') buf[len++] = '\n';
+            else if (*p == 't') buf[len++] = '\t';
+            else if (*p == 'r') buf[len++] = '\r';
+            else buf[len++] = *p;
+            p++;
+        } else {
+            buf[len++] = *p++;
+        }
+    }
+    buf[len] = '\0';
+    if (*p == '"') p++; /* skip closing quote */
+    *pp = p;
+    return buf;
+}
+
+/* Parse params object from a procedure step and set them on the packet.
+ * Expects json to point at '{' of the params object. Sets each string key-value
+ * via ops_packet_set_string. Non-string values (numbers, booleans, nested) skipped.
+ * Returns number of params set. */
+static int parse_step_params(const char* json, OpPacketEx* pkt) {
+    const char* p = json;
+    while (*p && *p != '{') p++;
+    if (*p != '{') return 0;
+    p++; /* skip '{' */
+    
+    int count = 0;
+    while (*p && *p != '}' && count < 8) {
+        /* Skip whitespace/commas */
+        while (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p == '}' || !*p) break;
+        
+        /* Find key */
+        const char* key_start = strchr(p, '"');
+        if (!key_start) break;
+        p = key_start + 1;
+        const char* key_end = strchr(p, '"');
+        if (!key_end) break;
+        
+        /* Copy key (truncate to 31 chars for OpArg.key[32]) */
+        char key_buf[32];
+        size_t klen = (size_t)(key_end - p);
+        if (klen > 31) klen = 31;
+        strncpy(key_buf, p, klen);
+        key_buf[klen] = '\0';
+        p = key_end + 1;
+        
+        /* Find colon then value */
+        while (*p && *p != ':') p++;
+        if (*p != ':') break;
+        p++;
+        
+        /* Skip whitespace before value */
+        while (*p == ' ' || *p == '\t') p++;
+        
+        /* Check if value is quoted string */
+        if (*p == '"') {
+            p++; /* skip opening quote */
+            char* val = extract_json_string(&p);
+            if (val) {
+                ops_packet_set_string(pkt, key_buf, val);
+                free(val);
+                count++;
+            }
+        } else {
+            /* Non-string: skip until comma or brace */
+            while (*p && *p != ',' && *p != '}') p++;
+        }
+    }
+    return count;
+}
+
 /* Dry-run skill execution: parse procedure_json, resolve each op name to opcode,
  * report what WOULD execute without side effects. Safe by design. */
 static int dry_run_skill(const SkillContract* sc, char* out_buf, size_t out_size) {
@@ -273,8 +364,20 @@ static int real_skill_execute(const SkillContract* sc, char* out_buf, size_t out
         memset(&step_pkt, 0, sizeof(step_pkt));
         ops_packet_init(&step_pkt, ops_string_to_opcode(op_name));
         
-        /* TODO: extract params from procedure_json step N and set on step_pkt */
-        /* For now just report what would run — full param extraction is next iteration */
+        /* Extract params object for this step and set on packet.
+         * Walk procedure_json to find the Nth "params" occurrence after op_name. */
+        const char* search = sc->procedure_json;
+        for (int j = 0; j < i; j++) {
+            const char* found = strstr(search, "\"op\"");
+            if (!found) break;
+            search = found + 1;
+        }
+        /* From current position, find "params" key */
+        const char* params_key = strstr(search, "\"params\"");
+        if (params_key) {
+            parse_step_params(params_key, &step_pkt);
+            /* Report param count in output */
+        }
         
         int rc = ops_execute(&step_pkt);
         executed++;
