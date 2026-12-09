@@ -316,6 +316,10 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 			resp.Result = s.research.HandleExaFetch(params.Arguments)
 			return resp
 		}
+		if params.Name == "WEB_FETCH" {
+			resp.Result = s.research.HandleWebFetch(params.Arguments)
+			return resp
+		}
 		if params.Name == "MIMIC_RESEARCH" {
 			resp.Result = s.research.HandleMimicResearch(params.Arguments)
 			return resp

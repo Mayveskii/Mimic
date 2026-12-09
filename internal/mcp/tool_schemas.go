@@ -1048,6 +1048,29 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 	{
+		Name:        "WEB_FETCH",
+		Group:       "network",
+		Description: "Direct web fetch + aggressive RTK compression for code operations. Fetches docs, specs, repo files with maximum signal density. Optimized for model consumption: minimal tokens, pure substance.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"urls": map[string]interface{}{
+					"type":        "array",
+					"description": "List of URLs to fetch (max 100)",
+					"items": map[string]interface{}{
+						"type": "string",
+					},
+				},
+				"max_chars": map[string]interface{}{
+					"type":        "integer",
+					"description": "Max characters per result after compression (default 2500)",
+					"default":     2500,
+				},
+			},
+			"required": []string{"urls"},
+		},
+	},
+	{
 		Name:        "MIMIC_RESEARCH",
 		Group:       "mesh",
 		Description: "One-shot research: Exa search + fetch + RTK compression. Returns concise summary of web findings. Depth 'shallow' = titles+URLs only. Depth 'deep' = fetch and compress content. Requires EXA_API_KEY.",

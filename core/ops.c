@@ -1523,7 +1523,9 @@ static int exec_sys_env_get(OpPacketEx* packet) {
     const char* name = arg_value_string(packet, "name");
     if (!name) return ERR_BAD_ARGS;
     const char* val = getenv(name);
-    (void)val; /* Would set result */
+    if (!val) val = "";
+    snprintf(packet->result, sizeof(packet->result), "%s", val);
+    packet->result_len = strlen(packet->result);
     return ERR_OK;
 }
 

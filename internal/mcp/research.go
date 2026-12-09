@@ -233,6 +233,97 @@ func (h *Research) HandleMimicResearch(args map[string]interface{}) map[string]i
 	}
 }
 
+// HandleWebFetch performs direct web fetch + aggressive RTK compression.
+// Optimized for code-related operations: fetching docs, specs, repo files.
+// Unlike MIMIC_RESEARCH (deep investigation), this is targeted operation support.
+func (h *Research) HandleWebFetch(args map[string]interface{}) map[string]interface{} {
+	if h.client == nil {
+		return h.disabled()
+	}
+
+	urlsRaw, ok := args["urls"]
+	if !ok {
+		return mcpError("WEB_FETCH requires 'urls' ([]string)")
+	}
+
+	var urls []string
+	switch v := urlsRaw.(type) {
+	case []string:
+		urls = v
+	case []interface{}:
+		for _, u := range v {
+			if s, ok := u.(string); ok {
+				urls = append(urls, s)
+			}
+		}
+	default:
+		return mcpError("'urls' must be array of strings")
+	}
+
+	if len(urls) == 0 {
+		return mcpError("WEB_FETCH requires at least one URL")
+	}
+
+	maxChars := 2500 // aggressive default for model consumption
+	if mc, ok := args["max_chars"].(float64); ok && mc > 0 {
+		maxChars = int(mc)
+	}
+
+	debugf("HandleWebFetch: %d URLs, maxChars=%d", len(urls), maxChars)
+
+	// Step 1: Fetch via Exa client (clean markdown extraction built-in)
+	fetchResp, err := h.client.Fetch(urls, maxChars*3) // fetch more then compress harder
+	if err != nil {
+		return mcpError(fmt.Sprintf("WEB_FETCH failed: %v", err))
+	}
+
+	// Step 2: Aggressive RTK compression per result
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("WEB Fetch: %d URL(s), aggressive compression\n\n", len(fetchResp.Results)))
+
+	totalOriginal := 0
+	totalCompressed := 0
+
+	for i, r := range fetchResp.Results {
+		b.WriteString(fmt.Sprintf("--- Source %d ---\nURL: %s\nTitle: %s\n", i+1, r.URL, r.Title))
+
+		if r.Text != "" {
+			originalLen := len(r.Text)
+			
+			// Apply aggressive compression config for maximum signal density
+			compressed := rtk.Compress(r.Text, rtk.ContentText, rtk.AggressiveConfig())
+			
+			// Truncate if still too long after compression
+			if len(compressed) > maxChars {
+				compressed = compressed[:maxChars] + "...[truncated]"
+			}
+			
+			reductionPct := float64(originalLen-len(compressed)) / float64(originalLen) * 100
+			b.WriteString(fmt.Sprintf("Compressed (%d → %d chars, %.0f%% reduction):\n%s\n\n", 
+				originalLen, len(compressed), reductionPct, compressed))
+			
+			totalOriginal += originalLen
+			totalCompressed += len(compressed)
+		} else {
+			b.WriteString("[No text content available]\n\n")
+		}
+	}
+
+	// Summary stats
+	if totalOriginal > 0 {
+		overallReduction := float64(totalOriginal-totalCompressed) / float64(totalOriginal) * 100
+		b.WriteString(fmt.Sprintf("\n=== SUMMARY ===\nTotal: %d → %d chars (%.0f%% overall reduction)\n", 
+			totalOriginal, totalCompressed, overallReduction))
+	}
+
+	debugf("HandleWebFetch returning %d results", len(fetchResp.Results))
+	return map[string]interface{}{
+		"content": []map[string]string{
+			{"type": "text", "text": b.String()},
+		},
+	}
+}
+
 func mcpError(msg string) map[string]interface{} {
 	return map[string]interface{}{
 		"content": []map[string]string{
