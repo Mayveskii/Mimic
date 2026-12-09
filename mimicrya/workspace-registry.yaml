@@ -1,0 +1,52 @@
+# Workspace Registry — Multi-Repo Agent Context (PR6 foundation, 2026-12-09)
+#
+# Owner directive: "worktrees & репо разработчиков являются главной частью из ktorой
+# он может по требованию находить модуль для конкретного кейса"
+#
+# Octipus pattern: each repo as first-class entity with path/kind/languages/deps/AGENTS.md/repo-map.
+# Extends mimicrya/repos-manifest.yaml (distillation status) with LOCAL workspace context.
+# Queryable via MCP for blast-radius analysis, cross-repo symbol lookup, module discovery.
+#
+# Fields per entry:
+#   name:            unique identifier (matches repos-manifest repo field or local dir name)
+#   path:            absolute local path on this machine
+#   kind:            product | library | app | infra | tooling | corpus
+#   languages:       primary language(s) for AST parsing / search weighting
+#   entry_points:    main files/dirs agents should look at first
+#   agents_md:       whether repo has curated AGENTS.md (influences trust weight)
+#   depends_on:      other repos in this registry that this repo imports/uses
+#   mesh_domains:    which mesh domains this repo's distilled patterns belong to
+#   last_indexed:    timestamp of last PROJECT_MAP index (for staleness detection)
+
+workspace:
+
+  mimic:
+    name: Mimic
+    path: /home/issec/tango/projects/Mimic
+    kind: product
+    languages: [go, c]
+    entry_points: [cmd/mimic/main.go, core/ops.c, internal/mcp/mcp.go]
+    agents_md: true
+    depends_on: []
+    mesh_domains: [ai, security/nuclei/*]
+    last_indexed: "2026-12-09T04:30:00Z"
+    notes: "This repository — MCP server + C-core engine + distilled mesh"
+
+  colibri-upstream:
+    name: colibri
+    path: /home/issec/tango/projects/sessions.broad/infra/colibri
+    kind: infra
+    languages: [python]
+    entry_points: [docker-compose.yml, agent_harness.py, bench.sh]
+    agents_md: false
+    depends_on: [Mimic]
+    mesh_domains: []
+    last_indexed: null
+    notes: "Upstream JustVugg/colibri reference (READ-ONLY); harness + compose + benches live here"
+
+  # Add more repos as they're registered:
+  # - name: rtk
+  #   path: /path/to/rtk
+  #   kind: tooling
+  #   languages: [go]
+  #   ...
