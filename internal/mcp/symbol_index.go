@@ -89,7 +89,16 @@ func (h *DumbIndex) HandleQuerySymbol(args map[string]interface{}) map[string]in
 		if s.Signature != "" {
 			sig = " | " + s.Signature
 		}
-		fmt.Fprintf(&b, "%s (%s) at %s:%d%s\n", s.Name, s.Type, s.File, s.Line, sig)
+		doc := ""
+		if s.DocComment != "" {
+			// Truncate long comments for display; full text available via direct DB query
+			docs := []rune(s.DocComment)
+			if len(docs) > 120 {
+				docs = append(docs[:120], []rune("...")...)
+			}
+			doc = "\n    doc: " + string(docs)
+		}
+		fmt.Fprintf(&b, "%s (%s) at %s:%d%s%s\n", s.Name, s.Type, s.File, s.Line, sig, doc)
 	}
 
 	return map[string]interface{}{

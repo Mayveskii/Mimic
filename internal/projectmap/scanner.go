@@ -192,12 +192,17 @@ func parseGoAST(data []byte, filename string) (symbols []Symbol, imports []strin
 		switch d := decl.(type) {
 		case *ast.FuncDecl:
 			sig := formatFuncSig(d)
+			doc := ""
+			if d.Doc != nil {
+				doc = strings.TrimSpace(d.Doc.Text())
+			}
 			sym := Symbol{
-				Name:      d.Name.Name,
-				Type:      "func",
-				File:      filename,
-				Line:      fset.Position(d.Pos()).Line,
-				Signature: sig,
+				Name:       d.Name.Name,
+				Type:       "func",
+				File:       filename,
+				Line:       fset.Position(d.Pos()).Line,
+				Signature:  sig,
+				DocComment: doc,
 			}
 			if d.Recv != nil && len(d.Recv.List) > 0 {
 				sym.Type = "method"
@@ -210,24 +215,36 @@ func parseGoAST(data []byte, filename string) (symbols []Symbol, imports []strin
 			for _, spec := range d.Specs {
 				switch s := spec.(type) {
 				case *ast.TypeSpec:
+					doc := ""
+					if d.Doc != nil {
+						doc = strings.TrimSpace(d.Doc.Text())
+					}
 					symbols = append(symbols, Symbol{
-						Name:      s.Name.Name,
-						Type:      "type",
-						File:      filename,
-						Line:      fset.Position(s.Pos()).Line,
-						Signature: formatTypeSpec(s),
+						Name:       s.Name.Name,
+						Type:       "type",
+						File:       filename,
+						Line:       fset.Position(s.Pos()).Line,
+						Signature:  formatTypeSpec(s),
+						DocComment: doc,
 					})
 				case *ast.ValueSpec:
+					doc := ""
+					if d.Doc != nil {
+						doc = strings.TrimSpace(d.Doc.Text())
+					} else if s.Doc != nil {
+						doc = strings.TrimSpace(s.Doc.Text())
+					}
 					for _, name := range s.Names {
 						kind := "var"
 						if d.Tok == token.CONST {
 							kind = "const"
 						}
 						sym := Symbol{
-							Name:      name.Name,
-							Type:      kind,
-							File:      filename,
-							Line:      fset.Position(s.Pos()).Line,
+							Name:       name.Name,
+							Type:       kind,
+							File:       filename,
+							Line:       fset.Position(s.Pos()).Line,
+							DocComment: doc,
 						}
 						if len(s.Values) > 0 {
 							sym.Signature = fmt.Sprintf("%s = ...", name.Name)
