@@ -69,6 +69,12 @@ build: $(CORE_LIB)
 	@mkdir -p bin
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS) -o bin/mimic ./cmd/mimic
 
+# compile-mesh: Go text registry -> MCSK slots.bin (plan step 1: skeleton source
+# for mimicore stage 2 + persistent-sugar substrate for the real mesh)
+compile-mesh:
+	$(GO) build -o bin/compile-mesh ./cmd/compile-mesh
+	./bin/compile-mesh data/mesh/text data/mesh/slots.bin
+
 # ============================================================================
 # Tests
 # ============================================================================

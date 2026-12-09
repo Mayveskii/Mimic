@@ -1,0 +1,200 @@
+# Skill Contracts — Machine-Readable Skill Library (PR4, 2026-12-09)
+#
+# Owner directive: "по смыслу и логике" + frontier research synthesis §6:
+# Zep contracts separate applicability from procedure; SIGIL typed harnesses
+# check type/control-flow/tool-binding before lowering; SkillRSI prefabs are
+# compiled BEFORE execution, not recompiled per task.
+#
+# Each contract = {applicability, procedure, invariants, provenance}.
+# The model sees applicability BEFORE deciding to invoke; procedure is the
+# executable tokenized process; invariants are post-conditions checked after.
+#
+# Source patterns: specs-v2/patterns/*.md (human-readable) +
+# mimicrya/decision-patterns.yaml (proven measurements with survival proof).
+#
+# Schema follows Zep "Learning by Doing" (arxiv 2611.01386):
+#   - Applicability: when_to_use, when_not_to_use, preconditions, tools, environment
+#   - Procedure: ordered steps with op names and parameters
+#   - Invariants: post-conditions that MUST hold after completion
+#   - Provenance: source repo, PR, measurement, survival, verification method
+
+contracts:
+
+  atomic_commit:
+    applicability:
+      when_to_use:
+        - "User asks to save/checkpoint/commit changes"
+        - "Task completed and work needs persisting to git"
+        - "Before starting new task (clean state checkpoint)"
+      when_not_to_use:
+        - "Merge conflicts exist (resolve first)"
+        - "No staged or modified files (nothing to commit)"
+        - "User explicitly says 'don't commit yet'"
+      preconditions:
+        - "Repository exists at path"
+        - "At least one file modified or staged"
+        - "No unresolved merge conflicts"
+      tools_required: [OP_GIT_STATUS, OP_GIT_DIFF, OP_GIT_ADD, OP_GIT_COMMIT]
+      environment: "any git repository"
+    procedure:
+      - step: 1
+        op: OP_GIT_STATUS
+        params: {path: "."}
+        expect: "working tree status; STOP if conflicts detected"
+      - step: 2
+        op: OP_GIT_DIFF
+        params: {staged: false}
+        expect: "diff for model review; model confirms before proceeding"
+      - step: 3
+        op: OP_GIT_ADD
+        params: {files: "<explicit_list>"}
+        note: "NEVER git add . — only explicitly named files"
+      - step: 4
+        op: OP_GIT_COMMIT
+        params: {message: "<descriptive_message>"}
+        expect: "commit hash returned; verify clean tree after"
+    invariants:
+      - "After completion: git status shows clean working tree"
+      - "Files staged == files committed (no hidden additions)"
+      - "Diff reviewed == diff committed (no surprise changes)"
+      - "Commit message non-empty and descriptive"
+    never_rules:
+      - "NEVER git add . without explicit file list"
+      - "NEVER commit if conflicts exist"
+      - "NEVER commit without reviewing diff"
+      - "NEVER empty commit message"
+    rollback:
+      on_failure: "git reset HEAD; working tree restored; report failure"
+    energy_cost: {tokens: 13.0, time_us: 26000, memory_bytes: 0}
+    provenance:
+      source: "specs-v2/patterns/atomic_commit.md"
+      behaviors_borrowed: ["embryo/BinaryRuntime", "bun/phase-graph", "gastown/ZFC-state"]
+      anti_patterns_avoided: ["AP-05", "AP-24"]
+
+  build_and_test:
+    applicability:
+      when_to_use:
+        - "Code changes need compilation verification"
+        - "Before committing (ensure tests pass)"
+        - "After pulling/updating dependencies"
+      when_not_to_use:
+        - "No code changes since last successful build"
+        - "Build system not configured for this project"
+      preconditions:
+        - "Build tool available (make/go/cargo/etc.)"
+        - "Dependencies installed"
+      tools_required: [OP_BUILD_COMPILE, OP_BUILD_TEST]
+      environment: "project root with build config"
+    procedure:
+      - step: 1
+        op: OP_BUILD_COMPILE
+        params: {target: "<default_or_specified>", dir: "."}
+        expect: "compilation succeeds; capture warnings"
+      - step: 2
+        op: OP_BUILD_TEST
+        params: {dir: ".", filter: "<optional_pattern>"}
+        expect: "all tests pass; capture failures"
+    invariants:
+      - "Compilation exit code 0"
+      - "All test suites pass (or known-flaky excluded with justification)"
+      - "No new compiler warnings introduced"
+    never_rules:
+      - "NEVER skip tests before commit"
+      - "NEVER ignore compilation errors"
+    rollback:
+      on_failure: "Report exact error output; suggest fix based on error pattern"
+    energy_cost: {tokens: 8.0, time_us: 120000, memory_bytes: 0}
+    provenance:
+      source: "specs-v2/patterns/build_and_test.md"
+      related_decision: "compile_householder_torch_compile (vllm PR#36: +10.2% B200, +12.5% H100, bitwise-identical)"
+
+  safe_merge:
+    applicability:
+      when_to_use:
+        - "Feature branch ready for integration"
+        - "All tests pass on feature branch"
+        - "Target branch hasn't diverged problematicly"
+      when_not_to_use:
+        - "Conflicts expected (use rebase instead)"
+        - "Tests failing on either branch"
+        - "Force-push would be required"
+      preconditions:
+        - "Feature branch builds and tests green"
+        - "Target branch accessible"
+      tools_required: [OP_GIT_CHECKOUT, OP_GIT_MERGE, OP_GIT_STATUS]
+      environment: "shared repository with multiple branches"
+    procedure:
+      - step: 1
+        op: OP_GIT_CHECKOUT
+        params: {branch: "<target>"}
+        expect: "on target branch; clean tree"
+      - step: 2
+        op: OP_GIT_MERGE
+        params: {branch: "<feature>", strategy: "ff-only"}
+        expect: "fast-forward merge; no conflict resolution needed"
+      - step: 3
+        op: OP_GIT_STATUS
+        params: {path: "."}
+        expect: "clean tree confirms merge success"
+    invariants:
+      - "Merge was fast-forward (no merge commit created)"
+      - "No conflicts resolved manually"
+      - "Working tree clean after merge"
+    never_rules:
+      - "NEVER force-push after merge"
+      - "NEVER merge with failing tests"
+      - "NEVER squash without explicit approval"
+    rollback:
+      on_failure: "git merge --abort; checkout back to original branch"
+    energy_cost: {tokens: 6.0, time_us: 15000, memory_bytes: 0}
+    provenance:
+      source: "specs-v2/patterns/safe_merge.md"
+
+  hotfix:
+    applicability:
+      when_to_use:
+        - "Production emergency requiring immediate fix"
+        - "Normal feature branch workflow too slow"
+        - "Fix is small, well-tested, low-risk"
+      when_not_to_use:
+        - "Complex changes needing review cycle"
+        - "Multiple interacting fixes needed"
+        - "No test coverage for affected code"
+      preconditions:
+        - "Issue reproduced and understood"
+        - "Minimal fix identified"
+        - "Production access confirmed"
+      tools_required: [OP_GIT_CHECKOUT, OP_FILE_EDIT, OP_BUILD_TEST, OP_GIT_ADD, OP_GIT_COMMIT]
+      environment: "production repository with direct main access"
+    procedure:
+      - step: 1
+        op: OP_GIT_CHECKOUT
+        params: {branch: "main"}
+        expect: "on main; clean tree"
+      - step: 2
+        op: OP_FILE_EDIT
+        params: {path: "<affected_file>", oldString: "<buggy>", newString: "<fixed>"}
+        expect: "minimal targeted change"
+      - step: 3
+        op: OP_BUILD_TEST
+        params: {dir: ".", filter: "<relevant_tests>"}
+        expect: "tests pass confirming fix"
+      - step: 4
+        op: OP_GIT_ADD
+        params: {files: ["<fixed_files>"]}
+      - step: 5
+        op: OP_GIT_COMMIT
+        params: {message: "fix: <description> (hotfix)"}
+    invariants:
+      - "Change is minimal and targeted (not refactoring)"
+      - "Tests confirm fix works"
+      - "Commit message indicates urgency"
+    never_rules:
+      - "NEVER include unrelated changes in hotfix"
+      - "NEVER skip testing even under pressure"
+      - "NEVER hotfix without reproduction"
+    rollback:
+      on_failure: "git revert <commit>; investigate before retrying"
+    energy_cost: {tokens: 10.0, time_us: 60000, memory_bytes: 0}
+    provenance:
+      source: "specs-v2/patterns/hotfix.md"

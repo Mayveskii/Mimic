@@ -25,6 +25,7 @@ import "C"
 import (
 	"fmt"
 	"math"
+	"strings"
 	"unsafe"
 )
 
@@ -237,4 +238,54 @@ func MeasureSnapshot() string {
 		end++
 	}
 	return string(buf[:end])
+}
+
+// ExecutePatternWithTextSlot executes a distilled TextSlot's action sequence
+// natively through C-core OP_EXECUTE_PATTERN (0xD0). The slot's full markdown
+// (with ## Actions section) is passed as action_bytes; the C side parses the
+// bullet-list actions and reports each parsed tool call. This bridges Go
+// registry text-native slots (ADR-005, 13282 distilled patterns) to native
+// execution without shell/popen hacks — PR1 fix 2026-12-09.
+func ExecutePatternWithTextSlot(slotID, markdown string) string {
+	// Extract ONLY the ## Actions section — OpArg.value.s is char[256],
+	// full markdown (945+ bytes) would truncate. The C parser only needs
+	// the action lines, not Domain/Invariant/Context/Gate/Embedding.
+	actionsSection := extractActionsSection(markdown)
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{
+			"slot_id":      slotID,
+			"action_bytes": actionsSection,
+		},
+	}}, 100000, 60000, true)
+	// Always return cr.Result even on error — the C op may have partial output
+	if cr.Result != "" {
+		return cr.Result
+	}
+	return fmt.Sprintf("EXECUTE_PATTERN code=%d msg=%s", cr.ErrorCode, cr.ErrorMessage)
+}
+
+// extractActionsSection pulls the "## Actions" block from TextSlot markdown.
+// Returns just the header + bullet lines (fits in OpArg.value.s char[256]
+// for typical distilled patterns; falls back to first 250 bytes if larger).
+func extractActionsSection(md string) string {
+	const header = "## Actions"
+	idx := strings.Index(md, header)
+	if idx < 0 {
+		return md // no actions section; pass through (will hit other modes)
+	}
+	rest := md[idx:]
+	// Find next "## " section header (end of Actions block)
+	nextIdx := strings.Index(rest[len(header):], "\n## ")
+	var section string
+	if nextIdx >= 0 {
+		section = rest[:len(header)+nextIdx+1]
+	} else {
+		section = rest
+	}
+	// Truncate safely for char[256] buffer
+	if len(section) > 250 {
+		section = section[:250]
+	}
+	return section
 }
