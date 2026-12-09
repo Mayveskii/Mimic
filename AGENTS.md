@@ -14,6 +14,54 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
 6. Compile before execute — trajectories become skill prefabs, never re-derived per task
 7. Fail-closed safety — timeouts deny, coverage gaps declare honestly
 
+## Frontier-Oriented Workflow Rules (Owner Directive 2026-12-09)
+
+**These rules are MANDATORY for all agent workflows using Mimic. Every step passes through this filter.**
+
+### Head Advise as Reasoning Engine (Not Batch Plan)
+
+1. **HEAD_ADVISE is called MULTIPLE TIMES during reasoning** — not once before generation. Model deliberates step-by-step, calling HEAD_ADVISE at each decision point to get next known-path move from mesh.
+
+2. **Model uses HEAD_ADVISE to navigate WHILE reasoning** — during the thinking/generation phase, model queries HEAD_ADVISE for each planned action before executing it. This is how frontier systems work (Exa research patterns): iterative refinement with memory guidance.
+
+3. **Control_prefix injects into context per-step** — each HEAD_ADVISE call may return control_prefix that gets injected into current generation context, guiding the specific next action rather than bulk-loading entire plan upfront.
+
+4. **Reasoning → tool selection → execution → verify loop** — proper workflow:
+   - Reasoning phase: model thinks about what's needed
+   - HEAD_ADVISE call: get known-path move for this specific subtask
+   - Tool selection: choose tools based on advised path
+   - Execution: perform the action
+   - VERIFY_STATE: charge starweight if correct
+   - Repeat for next subtask
+
+### Why This Matters for Weak Models
+
+Weak models (qwen4 level) cannot plan optimally alone. HEAD_ADVISE provides:
+- **Proven paths from distilled production patterns** — no re-derivation needed
+- **Step-by-step guidance** — reduces cognitive load per decision
+- **Error prevention** — known failure modes already encoded in mesh
+- **Speed acceleration** — fewer iterations because path is known not guessed
+
+### Anti-Pattern to Avoid
+
+❌ WRONG: Generate complete plan first, then execute all tools blindly  
+❌ WRONG: Call HEAD_ADVISE once at start, ignore its advice during execution  
+❌ WRONG: Treat HEAD_ADVISE as optional when high-confidence match exists  
+
+✅ RIGHT: Iterative reasoning with HEAD_ADVISE calls at each decision point  
+✅ RIGHT: Follow advised known-path unless evidence suggests divergence needed  
+✅ RIGHT: Verify each step, charge rewards, let next similar task benefit  
+
+### Comparison with Frontier Research (Exa Patterns)
+
+Frontier systems (Exa, SkillRSI, Zep) all use **iterative memory-guided reasoning**:
+- Query knowledge base at each reasoning step
+- Get candidate moves ranked by similarity to proven trajectories
+- Select best move, execute, verify outcome
+- Update knowledge base with verified results
+
+Mimic implements this exact pattern via HEAD_ADVISE + SUGARTHRILL + VERIFY_STATE chain. The difference is Mimic has **compiled C-core mesh** (13282 slots) vs Exa's web search — faster lookup, deterministic results, persistent sugar charges across sessions.
+
 ## Project Structure
 
 ```
