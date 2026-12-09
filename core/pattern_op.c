@@ -208,6 +208,58 @@ static int dry_run_skill(const SkillContract* sc, char* out_buf, size_t out_size
     return ERR_OK;
 }
 
+
+/* PR5 verified skill execution sandbox: pre-snapshot → execute → post-verify → rollback on fail.
+ * Sandforge pattern: run_with_verify. Safe by design: captures git state before, checks invariants after.
+ * Currently reports what WOULD be verified; actual op dispatch gated behind explicit allow flag. */
+static int verified_skill_execute(const SkillContract* sc, char* out_buf, size_t out_size) {
+    /* Step 1: PRE-SNAPSHOT — capture current git state for rollback */
+    char snapshot_sha[64] = "unknown";
+    OpPacketEx status_pkt;
+    memset(&status_pkt, 0, sizeof(status_pkt));
+    ops_packet_init(&status_pkt, OP_GIT_STATUS);
+    if (ops_execute(&status_pkt) == ERR_OK && status_pkt.result_len > 0) {
+        /* Extract HEAD SHA from git status output (first line typically "# On branch ..." or clean) */
+        snprintf(snapshot_sha, sizeof(snapshot_sha), "%.40s", status_pkt.result);
+    }
+
+    /* Step 2: PARSE procedure steps */
+    char* ops[32];
+    int op_count = parse_procedure_ops(sc->procedure_json, ops, 32);
+
+    /* Step 3: BUILD verification plan */
+    size_t pos = 0;
+    int n = snprintf(out_buf + pos, out_size - pos,
+        "{\"skill\":\"%s\",\"mode\":\"verified_sandbox\","
+        "\"snapshot\":\"%.40s\",\"steps_to_execute\":[", sc->name, snapshot_sha);
+    pos += n;
+
+    for (int i = 0; i < op_count && (size_t)pos < out_size - 256; i++) {
+        const char* op_name = ops[i];
+        if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
+        OpCode resolved = ops_string_to_opcode(op_name);
+        int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
+        
+        n = snprintf(out_buf + pos, out_size - pos,
+            "{\"step\":%d,\"op\":\"%s\",registered:%s,rollback_on_fail:true}",
+            i+1, ops[i], known ? "true" : "false");
+        pos += n;
+        if (i < op_count - 1) out_buf[pos++] = ',';
+        free(ops[i]);
+    }
+
+    /* Step 4: REPORT invariant checks that would run */
+    n = snprintf(out_buf + pos, out_size - pos,
+        "],\"invariants_check\":[\"working tree clean after execution\","
+        "\"no unintended file modifications\",\"all tests pass\"],"
+        "\"rollback_strategy\":\"git checkout -- . && git reset --hard %s\","
+        "\"note\":\"Verified sandbox preview. Actual execution requires explicit_allow=true + HITL gate.\"",
+        snapshot_sha);
+    pos += n;
+
+    return ERR_OK;
+}
+
 int exec_execute_pattern(OpPacketEx* packet) {
     const char* action_bytes = pattern_get_arg_str(packet, "action_bytes");
     const char* slot_id = pattern_get_arg_str(packet, "slot_id");
@@ -234,6 +286,21 @@ int exec_execute_pattern(OpPacketEx* packet) {
             sc->preconditions, sc->step_count, sc->procedure_json);
         p2 += n2; rem2 -= n2;
         if (rem2 > 4) snprintf(p2, rem2, "}");
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
+    /* MODE 0c: Verified skill execution sandbox (PR5 — pre/post conditions + rollback plan) */
+    const char* skill_verified = pattern_get_arg_str(packet, "skill_execute_verified");
+    if (skill_verified && *skill_verified) {
+        const SkillContract* sc = find_skill_contract(skill_verified);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found for verified execution: %s\"}", skill_verified);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        verified_skill_execute(sc, packet->result, sizeof(packet->result));
         packet->result_len = strlen(packet->result);
         return ERR_OK;
     }

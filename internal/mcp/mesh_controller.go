@@ -139,6 +139,15 @@ func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[s
 		}
 	}
 
+	// PR5: verified sandbox execution preview (pre/post conditions + rollback plan)
+	skillVerified, _ := args["skill_execute_verified"].(string)
+	if skillVerified != "" {
+		result := cgo.ExecuteSkillVerified(skillVerified)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
 	// PR4: skill dry-run execution (safe preview of procedure steps)
 	skillExec, _ := args["skill_execute"].(string)
 	if skillExec != "" {

@@ -322,3 +322,14 @@ func ExecuteSkillDryRun(name string) string {
 	}
 	return fmt.Sprintf("EXECUTE_PATTERN dry-run=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }
+
+// ExecuteSkillVerified performs a verified sandbox preview: pre-snapshot,
+// step resolution with rollback plan, invariant checks report. Safe by design.
+func ExecuteSkillVerified(name string) string {
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{"skill_execute_verified": name},
+	}}, 100000, 60000, true)
+	if cr.Result != "" { return cr.Result }
+	return fmt.Sprintf("EXECUTE_PATTERN verified=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}
