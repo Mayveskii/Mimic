@@ -1,6 +1,10 @@
 package projectmap
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"regexp"
 	"strings"
 )
@@ -162,4 +166,170 @@ func Search(root, query string, limit int) ([]SearchResult, error) {
 	}
 	defer pm.Close()
 	return pm.SearchText(query, limit)
+}
+
+// parseGoAST extracts symbols using Go's official parser (go/ast).
+// More precise than regex: captures full signatures, doc-comments, receiver types.
+// Used for files < astThreshold bytes; falls back to parseGo() for larger files.
+// PR2 semantic depth: doc-comment → symbol binding per CODE_CATHEDRAL_II pattern.
+const astThreshold = 50 * 1024 // 50KB threshold for AST vs regex fallback
+
+func parseGoAST(data []byte, filename string) (symbols []Symbol, imports []string, ok bool) {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, filename, data, parser.ParseComments)
+	if err != nil {
+		return nil, nil, false // parse error → caller falls back to regex
+	}
+
+	// Imports
+	for _, imp := range f.Imports {
+		path := strings.Trim(imp.Path.Value, `"`)
+		imports = append(imports, path)
+	}
+
+	// Top-level declarations with doc-comments
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			sig := formatFuncSig(d)
+			doc := ""
+			if d.Doc != nil {
+				doc = strings.TrimSpace(d.Doc.Text())
+			}
+			sym := Symbol{
+				Name:       d.Name.Name,
+				Type:       "func",
+				File:       filename,
+				Line:       fset.Position(d.Pos()).Line,
+				Signature:  sig,
+				DocComment: doc,
+			}
+			if d.Recv != nil && len(d.Recv.List) > 0 {
+				sym.Type = "method"
+				if d.Recv.List[0].Type != nil {
+					sym.Signature = formatMethodRecv(d.Recv.List[0].Type) + "." + sym.Signature
+				}
+			}
+			symbols = append(symbols, sym)
+		case *ast.GenDecl:
+			for _, spec := range d.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					doc := ""
+					if d.Doc != nil {
+						doc = strings.TrimSpace(d.Doc.Text())
+					}
+					symbols = append(symbols, Symbol{
+						Name:       s.Name.Name,
+						Type:       "type",
+						File:       filename,
+						Line:       fset.Position(s.Pos()).Line,
+						Signature:  formatTypeSpec(s),
+						DocComment: doc,
+					})
+				case *ast.ValueSpec:
+					doc := ""
+					if d.Doc != nil {
+						doc = strings.TrimSpace(d.Doc.Text())
+					} else if s.Doc != nil {
+						doc = strings.TrimSpace(s.Doc.Text())
+					}
+					for _, name := range s.Names {
+						kind := "var"
+						if d.Tok == token.CONST {
+							kind = "const"
+						}
+						sym := Symbol{
+							Name:       name.Name,
+							Type:       kind,
+							File:       filename,
+							Line:       fset.Position(s.Pos()).Line,
+							DocComment: doc,
+						}
+						if len(s.Values) > 0 {
+							sym.Signature = fmt.Sprintf("%s = ...", name.Name)
+						}
+						symbols = append(symbols, sym)
+					}
+				}
+			}
+		}
+	}
+	return symbols, imports, true
+}
+
+func formatFuncSig(fn *ast.FuncDecl) string {
+	var b strings.Builder
+	if fn.Recv != nil && len(fn.Recv.List) > 0 {
+		b.WriteString(formatMethodRecv(fn.Recv.List[0].Type))
+		b.WriteString(".")
+	}
+	b.WriteString("func ")
+	b.WriteString(fn.Name.Name)
+	if fn.Type.Params != nil {
+		b.WriteString("(")
+		for i, p := range fn.Type.Params.List {
+			if i > 0 { b.WriteString(", ") }
+			b.WriteString(formatFieldType(p.Type))
+		}
+		b.WriteString(")")
+	}
+	if fn.Type.Results != nil && len(fn.Type.Results.List) > 0 {
+		b.WriteString(" (")
+		for i, r := range fn.Type.Results.List {
+			if i > 0 { b.WriteString(", ") }
+			b.WriteString(formatFieldType(r.Type))
+		}
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
+func formatMethodRecv(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return "*" + formatMethodRecv(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.IndexExpr:
+		return formatMethodRecv(t.X)
+	default:
+		return "recv"
+	}
+}
+
+func formatFieldType(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name
+	case *ast.StarExpr:
+		return "*" + formatFieldType(t.X)
+	case *ast.ArrayType:
+		if t.Len == nil { return "[]" + formatFieldType(t.Elt) }
+		return "[...]" + formatFieldType(t.Elt)
+	case *ast.MapType:
+		return "map[" + formatFieldType(t.Key) + "]" + formatFieldType(t.Value)
+	case *ast.InterfaceType:
+		return "interface{}"
+	case *ast.SelectorExpr:
+		return formatSelectorExpr(t)
+	default:
+		return "..."
+	}
+}
+
+func formatSelectorExpr(sel *ast.SelectorExpr) string {
+	if pkg, ok := sel.X.(*ast.Ident); ok {
+		return pkg.Name + "." + sel.Sel.Name
+	}
+	return "..."
+}
+
+func formatTypeSpec(ts *ast.TypeSpec) string {
+	return fmt.Sprintf("type %s %s", ts.Name.Name, formatFieldType(ts.Type))
+}
+
+// ParseGoASTForTest exposes parseGoAST for external testing/validation.
+func ParseGoASTForTest(data []byte, filename string) ([]Symbol, []string, bool) {
+	return parseGoAST(data, filename)
 }

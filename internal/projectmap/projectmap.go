@@ -60,12 +60,13 @@ CREATE INDEX IF NOT EXISTS idx_files_path ON files(path);
 CREATE INDEX IF NOT EXISTS idx_files_lang ON files(lang);
 
 CREATE TABLE IF NOT EXISTS symbols (
-    id       INTEGER PRIMARY KEY,
-    name     TEXT NOT NULL,
-    type     TEXT NOT NULL,
-    file_id  INTEGER NOT NULL,
-    line     INTEGER NOT NULL,
-    signature TEXT,
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    type        TEXT NOT NULL,
+    file_id     INTEGER NOT NULL,
+    line        INTEGER NOT NULL,
+    signature   TEXT,
+    doc_comment TEXT,
     FOREIGN KEY(file_id) REFERENCES files(id)
 );
 CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);
@@ -201,10 +202,22 @@ func (pm *ProjectMap) indexFileTx(tx executor, absPath, rel string) error {
 	}
 
 	if lang == "go" {
-		syms, imps := parseGo(data)
+		// PR2: AST-first for precision (< astThreshold), regex fallback for scale.
+		// AST captures full signatures + receiver types; regex handles 100K+ files fast.
+		var syms []Symbol
+		var imps []string
+		if len(data) < astThreshold {
+			var ok bool
+			syms, imps, ok = parseGoAST(data, rel)
+			if !ok {
+				syms, imps = parseGo(data) // parse error → fallback
+			}
+		} else {
+			syms, imps = parseGo(data)
+		}
 		for _, s := range syms {
-			tx.Exec("INSERT INTO symbols(name, type, file_id, line, signature) VALUES(?,?,?,?,?)",
-				s.Name, s.Type, fileID, s.Line, s.Signature)
+			tx.Exec("INSERT INTO symbols(name, type, file_id, line, signature, doc_comment) VALUES(?,?,?,?,?,?)",
+				s.Name, s.Type, fileID, s.Line, s.Signature, s.DocComment)
 		}
 		for _, imp := range imps {
 			tx.Exec("INSERT INTO imports(file_id, module) VALUES(?,?)", fileID, imp)
@@ -353,11 +366,12 @@ type executor interface {
 
 // Symbol represents a code symbol found in the workspace.
 type Symbol struct {
-	Name      string
-	Type      string // func, type, var, const, interface, method
-	File      string
-	Line      int
-	Signature string
+	Name       string
+	Type       string // func, type, var, const, interface, method
+	File       string
+	Line       int
+	Signature  string
+	DocComment string // PR2: leading doc-comment bound to symbol (CODE_CATHEDRAL_II)
 }
 
 // SearchResult is a single FTS5 match.

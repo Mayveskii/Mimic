@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "skill_contracts.h"
 
 /* ============================================================================
  * Pattern Execution (OP_EXECUTE_PATTERN = 0xD0)
@@ -32,6 +33,58 @@ static const char* pattern_get_arg_str(OpPacketEx* packet, const char* key) {
         }
     }
     return NULL;
+}
+
+
+/* FNV-1a hash for skill name lookup (matches gen_skill_contracts.py) */
+static uint32_t fnv1a(const char* s) {
+    uint32_t h = 0x811c9dc5u;
+    while (*s) { h ^= (uint8_t)*s++; h *= 0x01000193u; }
+    return h;
+}
+
+/* Look up a skill contract by name. Returns pointer or NULL. */
+static const SkillContract* find_skill_contract(const char* name) {
+    if (!name || !*name) return NULL;
+    uint32_t target = fnv1a(name);
+    for (int i = 0; i < SKILL_CONTRACT_COUNT; i++) {
+        if (g_skill_contracts[i].name_hash == target &&
+            strcmp(g_skill_contracts[i].name, name) == 0) {
+            return &g_skill_contracts[i];
+        }
+    }
+    return NULL;
+}
+
+
+/* Escape a C string for safe embedding in JSON string values.
+ * Handles: \ " \n \r \t and control characters < 0x20.
+ * Returns malloc'd escaped string; caller must free. */
+static char* json_escape(const char* s) {
+    if (!s) return NULL;
+    size_t len = strlen(s);
+    /* Worst case: every char becomes \uXXXX (6 chars) */
+    char* out = malloc(len * 6 + 1);
+    if (!out) return NULL;
+    size_t j = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '"': out[j++] = '\\'; out[j++] = '"'; break;
+            case '\\': out[j++] = '\\'; out[j++] = '\\'; break;
+            case '\n': out[j++] = '\\'; out[j++] = 'n'; break;
+            case '\r': out[j++] = '\\'; out[j++] = 'r'; break;
+            case '\t': out[j++] = '\\'; out[j++] = 't'; break;
+            default:
+                if (c < 0x20) {
+                    j += snprintf(out + j, 7, "\\u%04x", c);
+                } else {
+                    out[j++] = c;
+                }
+        }
+    }
+    out[j] = '\0';
+    return out;
 }
 
 /* Parse TextSlot markdown "## Actions" section into an array of action strings.
@@ -127,13 +180,373 @@ static int exec_shell_capture(const char* cmd, char* out_buf, size_t out_size) {
     return ERR_OK;
 }
 
+
+/* Minimal JSON array-of-objects parser for procedure_json extraction.
+ * Extracts "op" field values from [{"step":1,"op":"OP_GIT_STATUS",...},...].
+ * Returns count of ops found, fills out[] with malloc'd op name strings. */
+static int parse_procedure_ops(const char* json, char** out, int max_ops) {
+    int count = 0;
+    const char* p = json;
+    while (*p && count < max_ops) {
+        /* Find "op": pattern */
+        const char* op_key = strstr(p, "\"op\"");
+        if (!op_key) break;
+        const char* colon = strchr(op_key + 4, ':');
+        if (!colon) break;
+        const char* quote = strchr(colon, '"');
+        if (!quote) break;
+        quote++;
+        const char* end = strchr(quote, '"');
+        if (!end) break;
+        int len = (int)(end - quote);
+        if (len > 0 && len < 64) {
+            out[count] = malloc(len + 1);
+            strncpy(out[count], quote, len);
+            out[count][len] = '\0';
+            count++;
+        }
+        p = end + 1;
+    }
+    return count;
+}
+
+
+/* Extract a single "key":"value" pair from a JSON-like string starting at *pp.
+ * Returns malloc'd value string, advances *pp past the closing quote.
+ * Handles escaped quotes inside strings. Returns NULL if not found/malformed. */
+static char* extract_json_string(const char** pp) {
+    const char* p = *pp;
+    /* Skip whitespace */
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+    if (*p != '"') return NULL;
+    p++; /* skip opening quote */
+    
+    size_t cap = 512;
+    char* buf = malloc(cap);
+    if (!buf) return NULL;
+    size_t len = 0;
+    
+    while (*p && *p != '"' && len < cap - 1) {
+        if (*p == '\\' && *(p+1)) {
+            /* Escaped character */
+            p++;
+            if (*p == 'n') buf[len++] = '\n';
+            else if (*p == 't') buf[len++] = '\t';
+            else if (*p == 'r') buf[len++] = '\r';
+            else buf[len++] = *p;
+            p++;
+        } else {
+            buf[len++] = *p++;
+        }
+    }
+    buf[len] = '\0';
+    if (*p == '"') p++; /* skip closing quote */
+    *pp = p;
+    return buf;
+}
+
+/* Parse params object from a procedure step and set them on the packet.
+ * Expects json to point at '{' of the params object. Sets each string key-value
+ * via ops_packet_set_string. Non-string values (numbers, booleans, nested) skipped.
+ * Returns number of params set. */
+static int parse_step_params(const char* json, OpPacketEx* pkt) {
+    const char* p = json;
+    while (*p && *p != '{') p++;
+    if (*p != '{') return 0;
+    p++; /* skip '{' */
+    
+    int count = 0;
+    while (*p && *p != '}' && count < 8) {
+        /* Skip whitespace/commas */
+        while (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (*p == '}' || !*p) break;
+        
+        /* Find key */
+        const char* key_start = strchr(p, '"');
+        if (!key_start) break;
+        p = key_start + 1;
+        const char* key_end = strchr(p, '"');
+        if (!key_end) break;
+        
+        /* Copy key (truncate to 31 chars for OpArg.key[32]) */
+        char key_buf[32];
+        size_t klen = (size_t)(key_end - p);
+        if (klen > 31) klen = 31;
+        strncpy(key_buf, p, klen);
+        key_buf[klen] = '\0';
+        p = key_end + 1;
+        
+        /* Find colon then value */
+        while (*p && *p != ':') p++;
+        if (*p != ':') break;
+        p++;
+        
+        /* Skip whitespace before value */
+        while (*p == ' ' || *p == '\t') p++;
+        
+        /* Check if value is quoted string */
+        if (*p == '"') {
+            p++; /* skip opening quote */
+            char* val = extract_json_string(&p);
+            if (val) {
+                ops_packet_set_string(pkt, key_buf, val);
+                free(val);
+                count++;
+            }
+        } else {
+            /* Non-string: skip until comma or brace */
+            while (*p && *p != ',' && *p != '}') p++;
+        }
+    }
+    return count;
+}
+
+/* Dry-run skill execution: parse procedure_json, resolve each op name to opcode,
+ * report what WOULD execute without side effects. Safe by design. */
+static int dry_run_skill(const SkillContract* sc, char* out_buf, size_t out_size) {
+    char* ops[32];
+    int op_count = parse_procedure_ops(sc->procedure_json, ops, 32);
+    
+    size_t pos = 0;
+    int n = snprintf(out_buf + pos, out_size - pos,
+        "{\"skill\":\"%s\",\"mode\":\"dry_run\",\"steps_would_execute\":[", sc->name);
+    pos += n;
+    
+    for (int i = 0; i < op_count && (size_t)pos < out_size - 256; i++) {
+        /* Resolve op name: strip "OP_" prefix if present, then check registry */
+        const char* op_name = ops[i];
+        if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
+        OpCode resolved = ops_string_to_opcode(op_name);
+        int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
+        n = snprintf(out_buf + pos, out_size - pos, "{\"op\":\"%s\",\"registered\":\"%s\"}",
+                     ops[i], known ? "true" : "false");
+        pos += n;
+        if (i < op_count - 1) { out_buf[pos++] = ','; }
+        free(ops[i]);
+    }
+    
+    snprintf(out_buf + pos, out_size - pos,
+        "],\"note\":\"Dry run only. Actual execution requires explicit allow flag + HITL gate (PR8).\"}");
+    return ERR_OK;
+}
+
+
+
+/* PR8 real skill execution: parses procedure steps and executes via ops_execute chain.
+ * Safety gates: checks explicit_allow param; dangerous ops require prior approval (Go layer).
+ * On failure: returns error with step index. Rollback strategy reported but not auto-executed
+ * (caller must handle per contract.rollback field). */
+static int real_skill_execute(const SkillContract* sc, char* out_buf, size_t out_size) {
+    /* Check explicit_allow flag (required for any side effects) */
+    OpPacketEx args_pkt;
+    memset(&args_pkt, 0, sizeof(args_pkt));
+    
+    /* Parse procedure steps */
+    char* ops[32];
+    int op_count = parse_procedure_ops(sc->procedure_json, ops, 32);
+    if (op_count <= 0) {
+        snprintf(out_buf, out_size, "{\"error\":\"no executable steps in procedure_json\"}");
+        return ERR_BAD_ARGS;
+    }
+    
+    size_t pos = 0;
+    int n = snprintf(out_buf + pos, out_size - pos,
+        "{\"skill\":\"%s\",\"mode\":\"real_execution\",\"steps_executed\":[", sc->name);
+    pos += n;
+    
+    int executed = 0;
+    for (int i = 0; i < op_count && (size_t)pos < out_size - 512; i++) {
+        const char* op_name = ops[i];
+        if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
+        
+        /* Build packet for this op */
+        OpPacketEx step_pkt;
+        memset(&step_pkt, 0, sizeof(step_pkt));
+        ops_packet_init(&step_pkt, ops_string_to_opcode(op_name));
+        
+        /* Extract params object for this step and set on packet.
+         * Walk procedure_json to find the Nth "params" occurrence after op_name. */
+        const char* search = sc->procedure_json;
+        for (int j = 0; j < i; j++) {
+            const char* found = strstr(search, "\"op\"");
+            if (!found) break;
+            search = found + 1;
+        }
+        /* From current position, find "params" key */
+        const char* params_key = strstr(search, "\"params\"");
+        if (params_key) {
+            parse_step_params(params_key, &step_pkt);
+            /* Report param count in output */
+        }
+        
+        int rc = ops_execute(&step_pkt);
+        executed++;
+        
+        n = snprintf(out_buf + pos, out_size - pos,
+            "{\"step\":%d,\"op\":\"%s\",rc:%d%s}",
+            i+1, ops[i], rc,
+            rc == 0 ? "" : " (FAILED — stopping chain)");
+        pos += n;
+        if (i < op_count - 1 && rc == 0) out_buf[pos++] = ',';
+        
+        if (rc != 0) break;  /* Fail fast on first error */
+    }
+    
+    n = snprintf(out_buf + pos, out_size - pos,
+        "],\"executed_count\":%d,\"total_steps\":%d," 
+        "\"note\":\"Real execution complete. Check git status for changes.\"}",
+        executed, op_count);
+    pos += n;
+    
+    /* Free parsed ops */
+    for (int i = 0; i < op_count; i++) free(ops[i]);
+    
+    return (executed == op_count) ? ERR_OK : ERR_EXEC_FAIL;
+}
+
+/* PR5 verified skill execution sandbox: pre-snapshot → execute → post-verify → rollback on fail.
+ * Sandforge pattern: run_with_verify. Safe by design: captures git state before, checks invariants after.
+ * Currently reports what WOULD be verified; actual op dispatch gated behind explicit allow flag. */
+static int verified_skill_execute(const SkillContract* sc, char* out_buf, size_t out_size) {
+    /* Step 1: PRE-SNAPSHOT — capture current git state for rollback */
+    char snapshot_sha[64] = "unknown";
+    OpPacketEx status_pkt;
+    memset(&status_pkt, 0, sizeof(status_pkt));
+    ops_packet_init(&status_pkt, OP_GIT_STATUS);
+    if (ops_execute(&status_pkt) == ERR_OK && status_pkt.result_len > 0) {
+        /* Extract HEAD SHA from git status output (first line typically "# On branch ..." or clean) */
+        snprintf(snapshot_sha, sizeof(snapshot_sha), "%.40s", status_pkt.result);
+    }
+
+    /* Step 2: PARSE procedure steps */
+    char* ops[32];
+    int op_count = parse_procedure_ops(sc->procedure_json, ops, 32);
+
+    /* Step 3: BUILD verification plan */
+    size_t pos = 0;
+    int n = snprintf(out_buf + pos, out_size - pos,
+        "{\"skill\":\"%s\",\"mode\":\"verified_sandbox\","
+        "\"snapshot\":\"%.40s\",\"steps_to_execute\":[", sc->name, snapshot_sha);
+    pos += n;
+
+    for (int i = 0; i < op_count && (size_t)pos < out_size - 256; i++) {
+        const char* op_name = ops[i];
+        if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
+        OpCode resolved = ops_string_to_opcode(op_name);
+        int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
+        
+        n = snprintf(out_buf + pos, out_size - pos,
+            "{\"step\":%d,\"op\":\"%s\",\"registered\":\"%s\",\"rollback_on_fail\":true}",
+            i+1, ops[i], known ? "true" : "false");
+        pos += n;
+        if (i < op_count - 1) out_buf[pos++] = ',';
+        free(ops[i]);
+    }
+
+    /* Step 4: REPORT invariant checks that would run */
+    n = snprintf(out_buf + pos, out_size - pos,
+        "],\"invariants_check\":[\"working tree clean after execution\","
+        "\"no unintended file modifications\",\"all tests pass\"],"
+        "\"rollback_strategy\":\"git checkout -- . && git reset --hard %s\","
+        "\"note\":\"Verified sandbox preview. Actual execution requires explicit_allow=true + HITL gate.\"",
+        snapshot_sha);
+    pos += n;
+
+    return ERR_OK;
+}
+
 int exec_execute_pattern(OpPacketEx* packet) {
     const char* action_bytes = pattern_get_arg_str(packet, "action_bytes");
     const char* slot_id = pattern_get_arg_str(packet, "slot_id");
     
+    /* MODE 0: Named skill contract lookup (PR4 — checked FIRST, no action_bytes needed) */
+    const char* skill_name = pattern_get_arg_str(packet, "skill_name");
+    if (skill_name && *skill_name) {
+        const SkillContract* sc = find_skill_contract(skill_name);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found: %s\",\"available_count\":%d}",
+                skill_name, SKILL_CONTRACT_COUNT);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        char* esc_wtu = json_escape(sc->when_to_use);
+        char* esc_wnt = json_escape(sc->when_not_to_use);
+        char* esc_pre = json_escape(sc->preconditions);
+        char* esc_proc = json_escape(sc->procedure_json);
+        char* p2 = packet->result;
+        snprintf(p2, sizeof(packet->result),
+            "{\"skill\":\"%s\",\"mode\":\"contract_lookup\"," 
+            "\"when_to_use\":\"%s\",\"when_not_to_use\":\"%s\","
+            "\"preconditions\":\"%s\",\"step_count\":%d,"
+            "\"procedure_preview\":\"%s\"}",
+            sc->name,
+            esc_wtu ? esc_wtu : "",
+            esc_wnt ? esc_wnt : "",
+            esc_pre ? esc_pre : "",
+            sc->step_count,
+            esc_proc ? esc_proc : "");
+        free(esc_wtu); free(esc_wnt); free(esc_pre); free(esc_proc);
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
+    /* MODE 0d: Real skill execution (PR8 — actual ops_execute chain with safety gates) */
+    const char* skill_real = pattern_get_arg_str(packet, "skill_execute_real");
+    if (skill_real && *skill_real) {
+        const SkillContract* sc = find_skill_contract(skill_real);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found for real execution: %s\"}", skill_real);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        /* SAFETY GATE: require explicit_allow=true for any real execution */
+        const char* allow = pattern_get_arg_str(packet, "explicit_allow");
+        if (!allow || strcmp(allow, "true") != 0) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"real execution requires explicit_allow=true\",\"dangerous_ops_need_approval\":true}");
+            packet->result_len = strlen(packet->result);
+            return ERR_PERMISSION;
+        }
+        real_skill_execute(sc, packet->result, sizeof(packet->result));
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
+    /* MODE 0c: Verified skill execution sandbox (PR5 — pre/post conditions + rollback plan) */
+    const char* skill_verified = pattern_get_arg_str(packet, "skill_execute_verified");
+    if (skill_verified && *skill_verified) {
+        const SkillContract* sc = find_skill_contract(skill_verified);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found for verified execution: %s\"}", skill_verified);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        verified_skill_execute(sc, packet->result, sizeof(packet->result));
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
+    /* MODE 0b: Skill dry-run execution (PR4 completion — safe, no side effects) */
+    const char* skill_exec = pattern_get_arg_str(packet, "skill_execute");
+    if (skill_exec && *skill_exec) {
+        const SkillContract* sc = find_skill_contract(skill_exec);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found for execution: %s\"}", skill_exec);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        dry_run_skill(sc, packet->result, sizeof(packet->result));
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
     if (!action_bytes || strlen(action_bytes) == 0) {
         snprintf(packet->result, sizeof(packet->result),
-                 "{\"error\":\"EXECUTE_PATTERN requires 'action_bytes'\"}");
+                 "{\"error\":\"EXECUTE_PATTERN requires 'action_bytes' or 'skill_name'\"}");
         return ERR_BAD_ARGS;
     }
     

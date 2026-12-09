@@ -198,3 +198,48 @@ contracts:
     energy_cost: {tokens: 10.0, time_us: 60000, memory_bytes: 0}
     provenance:
       source: "specs-v2/patterns/hotfix.md"
+
+  codebase_search_find:
+    applicability:
+      when_to_use:
+        - "Need to find where a specific constant/function/pattern is defined in the codebase"
+        - "Task references internal implementation details not in public docs"
+        - "Verifying behavior by reading actual source code"
+      when_not_to_use:
+        - "Information available from public API documentation"
+        - "Symbol name already known and indexed (use QUERY_SYMBOL directly)"
+        - "Codebase too large for FTS multi-word queries (use single keywords)"
+      preconditions:
+        - "PROJECT_MAP indexed for target repository"
+        - "Search terms are single words or short phrases (FTS AND-gate limitation)"
+      tools_required: [PROJECT_MAP_SEARCH_TEXT, SYS_FILE_EXISTS, SYS_FILE_READ]
+      environment: "repository with .mimic/projectmap.db populated"
+    procedure:
+      - step: 1
+        op: PROJECT_MAP_SEARCH_TEXT
+        params: {query: "<single_keyword_or_short_phrase>"}
+        expect: "file paths containing the term; if 0 results try synonym or single word"
+      - step: 2
+        op: SYS_FILE_EXISTS
+        params: {path: "<top_result_path>"}
+        expect: "confirm file exists before reading"
+      - step: 3
+        op: SYS_FILE_READ
+        params: {path: "<confirmed_path>"}
+        expect: "extract exact constant/formula/implementation from source"
+    invariants:
+      - "Found value matches source code exactly (no hallucinated constants)"
+      - "File path resolved from search results (not guessed)"
+      - "Search query avoids multi-word AND-gate pitfall"
+    never_rules:
+      - "NEVER guess constants without reading source"
+      - "NEVER use multi-word FTS queries expecting OR semantics"
+      - "NEVER read files not confirmed by search results"
+    rollback:
+      on_failure: "Try alternative search terms; report what was searched and found"
+    energy_cost: {tokens: 5.0, time_us: 30000, memory_bytes: 0}
+    provenance:
+      distilled_from: ["T2 clamp_sugar (625.3s correct)", "T3 prefix_stats (203.1s correct)"]
+      source_pattern: "PROJECT_MAP_SEARCH_TEXT → SYS_FILE_EXISTS → SYS_FILE_READ"
+      success_rate: "2/2 observed runs (100%)"
+      avg_wall_seconds: 414.2

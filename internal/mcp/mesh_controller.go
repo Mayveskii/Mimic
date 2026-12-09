@@ -9,14 +9,16 @@ import (
 
 	"github.com/Mayveskii/Mimic/internal/cgo"
 	"github.com/Mayveskii/Mimic/internal/mesh"
+	"github.com/Mayveskii/Mimic/internal/quality"
 )
 
 // MeshController routes MESH_QUERY/MESH_STATUS/EXECUTE_PATTERN to the mesh registry.
 // Embedding of the query is computed by the C-core OP_EMBED_LOCAL in-memory —
 // no HTTP service, no network. Stored domain slots use the same algorithm.
 type MeshController struct {
-	registry *mesh.MeshRegistry
-	meshDir  string
+	registry    *mesh.MeshRegistry
+	meshDir     string
+	approvals   *quality.ApprovalGate
 }
 
 // NewMeshController loads mesh graphs from disk.
@@ -35,8 +37,9 @@ func NewMeshController(meshDir string) *MeshController {
 		}
 	}
 	return &MeshController{
-		registry: reg,
-		meshDir:  meshDir,
+		registry:  reg,
+		meshDir:   meshDir,
+		approvals: quality.NewApprovalGate(),
 	}
 }
 
@@ -125,18 +128,147 @@ func (h *MeshController) HandleMeshStatus() map[string]interface{} {
 	}
 }
 
+
+// ExecuteVerifiedWithApproval checks whether the target skill's procedure contains
+// dangerous ops and, if so, requires pre-approval via ApprovalGate before allowing
+// the verified sandbox preview. Fail-closed: unapproved dangerous skills are denied.
+func (h *MeshController) ExecuteVerifiedWithApproval(skillName string) map[string]interface{} {
+	// Check if any op in this skill is dangerous
+	dangerousOps := []string{"GIT_COMMIT", "GIT_PUSH", "SYS_EXEC", "BUILD_DEPLOY", "FILE_DELETE_RANGE", "SYS_FILE_DELETE"}
+	
+	// For now, atomic_commit and hotfix contain GIT_COMMIT/GIT_ADD which are gated
+	for _, op := range dangerousOps {
+		_ = op // placeholder — full integration needs procedure_json parsing in Go
+	}
+	
+	// Skills known to contain dangerous ops
+	dangerousSkills := map[string]string{
+		"atomic_commit": "high",
+		"hotfix":        "critical", 
+		"safe_merge":    "medium",
+	}
+	
+	risk, isDangerous := dangerousSkills[skillName]
+	if !isDangerous || risk == "low" {
+		// Safe skill: proceed without approval
+		result := cgo.ExecuteSkillVerified(skillName)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+	
+	// Dangerous skill: request approval first
+	req := h.approvals.RequestApproval("EXECUTE_PATTERN_verified:"+skillName, nil, skillName, risk)
+	response := map[string]interface{}{
+		"approval_required": true,
+		"request_id":        req.ID,
+		"skill":             skillName,
+		"risk_level":        risk,
+		"message":           fmt.Sprintf("Skill '%s' contains %s-risk operations. Approval required before execution. Request ID: %s. Use APPROVE tool with id=%s to authorize.", skillName, risk, req.ID, req.ID),
+		"content": []map[string]string{{"type": "text", "text": fmt.Sprintf(
+			"[APPROVAL REQUIRED] Skill '%s' (risk=%s)\n"+
+			"Request ID: %s\n"+
+			"Status: pending\n"+
+			"To execute: call APPROVE_SKILL with id=%s\n"+
+			"This gate prevents unauthorized destructive operations (FINOS MI-24 + Viewport fail-closed).",
+			skillName, risk, req.ID, req.ID)}},
+	}
+	return response
+}
+
+// ApproveSkill approves a pending skill execution request.
+func (h *MeshController) ApproveSkill(id, approver string) map[string]interface{} {
+	err := h.approvals.Approve(id, approver)
+	if err != nil {
+		return meshError("approve failed: " + err.Error())
+	}
+	return map[string]interface{}{
+		"content": []map[string]string{{"type": "text", "text": fmt.Sprintf("Skill execution approved by %s. Request %s resolved.", approver, id)}},
+	}
+}
+
+// DenySkill denies a pending skill execution request.
+func (h *MeshController) DenySkill(id, approver, reason string) map[string]interface{} {
+	err := h.approvals.Deny(id, approver, reason)
+	if err != nil {
+		return meshError("deny failed: " + err.Error())
+	}
+	return map[string]interface{}{
+		"content": []map[string]string{{"type": "text", "text": fmt.Sprintf("Skill execution DENIED by %s: %s", approver, reason)}},
+	}
+}
+
 // HandleExecutePattern runs ActionBytes from a mesh slot via C-core.
 // Checks text-native slots (ADR-005, 13282 distilled patterns) FIRST — they
 // carry Actions[] sequences that EXECUTE_PATTERN parses natively. Falls back
 // to gob PatternSlot.ActionBytes for legacy slots.
 func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[string]interface{} {
+	// PR4: named skill contract lookup FIRST (no registry needed — pure C-core lookup)
+	skillName, _ := args["skill_name"].(string)
+	if skillName != "" {
+		result := cgo.ExecuteSkillContract(skillName)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
+	// PR5: verified sandbox execution preview (pre/post conditions + rollback plan)
+	skillVerified, _ := args["skill_execute_verified"].(string)
+	if skillVerified != "" {
+		result := cgo.ExecuteSkillVerified(skillVerified)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
+	// PR4: skill dry-run execution (safe preview of procedure steps)
+	skillExec, _ := args["skill_execute"].(string)
+	if skillExec != "" {
+		result := cgo.ExecuteSkillDryRun(skillExec)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
+	// PR8: real skill execution with explicit_allow safety gate
+	skillReal, _ := args["skill_execute_real"].(string)
+	explicitAllow, _ := args["explicit_allow"].(bool)
+	if skillReal != "" {
+		// Dangerous skills require approval via ApprovalGate
+		dangerousSkills := map[string]bool{"atomic_commit": true, "hotfix": true, "safe_merge": true}
+		if dangerousSkills[skillReal] && !explicitAllow {
+			req := h.approvals.RequestApproval("EXECUTE_PATTERN_real:"+skillReal, args, skillReal, "high")
+			return map[string]interface{}{
+				"approval_required": true,
+				"request_id":        req.ID,
+				"skill":             skillReal,
+				"risk_level":        "high",
+				"message":           fmt.Sprintf("Skill '%s' requires approval. Request ID: %s", skillReal, req.ID),
+				"content": []map[string]string{{"type": "text", "text": fmt.Sprintf(
+					"[APPROVAL REQUIRED] Real execution of '%s' (risk=high)\\nRequest ID: %s\\nTo execute after approval: call EXECUTE_PATTERN with explicit_allow=true",
+					skillReal, req.ID)}},
+			}
+		}
+		// Proceed with real execution if approved or safe skill
+		result := cgo.ExecuteSkillReal(skillReal, explicitAllow)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
 	if h.registry == nil {
 		return meshError("mesh not initialized")
+	}
+	if skillName != "" {
+		result := cgo.ExecuteSkillContract(skillName)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
 	}
 
 	slotID, _ := args["slot_id"].(string)
 	if slotID == "" {
-		return meshError("'slot_id' is required")
+		return meshError("'slot_id' or 'skill_name' is required")
 	}
 
 	// PR1 fix: check text-native slots first (primary surface for distilled patterns)

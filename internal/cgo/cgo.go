@@ -289,3 +289,57 @@ func extractActionsSection(md string) string {
 	}
 	return section
 }
+
+// ExecuteSkillContract looks up a named skill contract from the compiled
+// skill_contracts.h and returns its applicability + procedure preview.
+// Safe read-only operation: reports when_to_use/when_not/preconditions/steps
+// without executing anything (PR4 applicability-aware invocation pattern).
+func ExecuteSkillContract(name string) string {
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{
+			"skill_name": name,
+		},
+	}}, 100000, 60000, true)
+	if cr.Result != "" {
+		return cr.Result
+	}
+	return fmt.Sprintf("EXECUTE_PATTERN skill=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}
+
+// ExecuteSkillDryRun performs a safe dry-run of a named skill contract:
+// parses procedure_json, resolves each op name, reports what WOULD execute
+// without side effects. Actual execution requires explicit allow + HITL gate.
+func ExecuteSkillDryRun(name string) string {
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{
+			"skill_execute": name,
+		},
+	}}, 100000, 60000, true)
+	if cr.Result != "" {
+		return cr.Result
+	}
+	return fmt.Sprintf("EXECUTE_PATTERN dry-run=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}
+
+// ExecuteSkillVerified performs a verified sandbox preview: pre-snapshot,
+// step resolution with rollback plan, invariant checks report. Safe by design.
+func ExecuteSkillVerified(name string) string {
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{"skill_execute_verified": name},
+	}}, 100000, 60000, true)
+	if cr.Result != "" { return cr.Result }
+	return fmt.Sprintf("EXECUTE_PATTERN verified=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}
+
+// ExecuteSkillReal performs actual skill execution via ops_execute chain.
+// Safety gate: explicit_allow must be true; dangerous skills checked by caller.
+func ExecuteSkillReal(name string, allow bool) string {
+	args := map[string]interface{}{"skill_execute_real": name}
+	if allow { args["explicit_allow"] = "true" }
+	cr, _ := ExecuteChainAllow([]Packet{{Opcode: "EXECUTE_PATTERN", Args: args}}, 100000, 60000, true)
+	if cr.Result != "" { return cr.Result }
+	return fmt.Sprintf("EXECUTE_PATTERN real=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}

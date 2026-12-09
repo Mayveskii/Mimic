@@ -65,7 +65,10 @@ mimicoredog-test: $(CORE_LIB)
 # NOTE: after editing core/*.c|*.h run `go clean -cache` before `make build` —
 # Go's build cache does not track libcore.a as an input; a stale link silently
 # resolves new op NAMES to OP_NOP (empty results, EnergyUsed 0). Hit 2026-12-08.
-build: $(CORE_LIB)
+gen-skill-contracts:
+	python3 scripts/gen_skill_contracts.py data/mesh/skill_contracts.yaml core/skill_contracts.h
+
+build: $(CORE_LIB) gen-skill-contracts
 	@mkdir -p bin
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS) -o bin/mimic ./cmd/mimic
 
