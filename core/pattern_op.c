@@ -149,6 +149,65 @@ static int exec_shell_capture(const char* cmd, char* out_buf, size_t out_size) {
     return ERR_OK;
 }
 
+
+/* Minimal JSON array-of-objects parser for procedure_json extraction.
+ * Extracts "op" field values from [{"step":1,"op":"OP_GIT_STATUS",...},...].
+ * Returns count of ops found, fills out[] with malloc'd op name strings. */
+static int parse_procedure_ops(const char* json, char** out, int max_ops) {
+    int count = 0;
+    const char* p = json;
+    while (*p && count < max_ops) {
+        /* Find "op": pattern */
+        const char* op_key = strstr(p, "\"op\"");
+        if (!op_key) break;
+        const char* colon = strchr(op_key + 4, ':');
+        if (!colon) break;
+        const char* quote = strchr(colon, '"');
+        if (!quote) break;
+        quote++;
+        const char* end = strchr(quote, '"');
+        if (!end) break;
+        int len = (int)(end - quote);
+        if (len > 0 && len < 64) {
+            out[count] = malloc(len + 1);
+            strncpy(out[count], quote, len);
+            out[count][len] = '\0';
+            count++;
+        }
+        p = end + 1;
+    }
+    return count;
+}
+
+/* Dry-run skill execution: parse procedure_json, resolve each op name to opcode,
+ * report what WOULD execute without side effects. Safe by design. */
+static int dry_run_skill(const SkillContract* sc, char* out_buf, size_t out_size) {
+    char* ops[32];
+    int op_count = parse_procedure_ops(sc->procedure_json, ops, 32);
+    
+    size_t pos = 0;
+    int n = snprintf(out_buf + pos, out_size - pos,
+        "{\"skill\":\"%s\",\"mode\":\"dry_run\",\"steps_would_execute\":[", sc->name);
+    pos += n;
+    
+    for (int i = 0; i < op_count && (size_t)pos < out_size - 256; i++) {
+        /* Resolve op name: strip "OP_" prefix if present, then check registry */
+        const char* op_name = ops[i];
+        if (strncmp(op_name, "OP_", 3) == 0) op_name += 3;
+        OpCode resolved = ops_string_to_opcode(op_name);
+        int known = (resolved != OP_NOP && resolved != ERR_UNREGISTERED);
+        n = snprintf(out_buf + pos, out_size - pos, "{\"op\":\"%s\",registered:%s}",
+                     ops[i], known ? "true" : "false");
+        pos += n;
+        if (i < op_count - 1) { out_buf[pos++] = ','; }
+        free(ops[i]);
+    }
+    
+    snprintf(out_buf + pos, out_size - pos,
+        "],\"note\":\"Dry run only. Actual execution requires explicit allow flag + HITL gate (PR8).\"}");
+    return ERR_OK;
+}
+
 int exec_execute_pattern(OpPacketEx* packet) {
     const char* action_bytes = pattern_get_arg_str(packet, "action_bytes");
     const char* slot_id = pattern_get_arg_str(packet, "slot_id");
@@ -175,6 +234,21 @@ int exec_execute_pattern(OpPacketEx* packet) {
             sc->preconditions, sc->step_count, sc->procedure_json);
         p2 += n2; rem2 -= n2;
         if (rem2 > 4) snprintf(p2, rem2, "}");
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
+    /* MODE 0b: Skill dry-run execution (PR4 completion — safe, no side effects) */
+    const char* skill_exec = pattern_get_arg_str(packet, "skill_execute");
+    if (skill_exec && *skill_exec) {
+        const SkillContract* sc = find_skill_contract(skill_exec);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found for execution: %s\"}", skill_exec);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        dry_run_skill(sc, packet->result, sizeof(packet->result));
         packet->result_len = strlen(packet->result);
         return ERR_OK;
     }

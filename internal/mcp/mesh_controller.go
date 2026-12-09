@@ -139,6 +139,15 @@ func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[s
 		}
 	}
 
+	// PR4: skill dry-run execution (safe preview of procedure steps)
+	skillExec, _ := args["skill_execute"].(string)
+	if skillExec != "" {
+		result := cgo.ExecuteSkillDryRun(skillExec)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
 	if h.registry == nil {
 		return meshError("mesh not initialized")
 	}

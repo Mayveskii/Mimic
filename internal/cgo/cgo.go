@@ -306,3 +306,19 @@ func ExecuteSkillContract(name string) string {
 	}
 	return fmt.Sprintf("EXECUTE_PATTERN skill=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }
+
+// ExecuteSkillDryRun performs a safe dry-run of a named skill contract:
+// parses procedure_json, resolves each op name, reports what WOULD execute
+// without side effects. Actual execution requires explicit allow + HITL gate.
+func ExecuteSkillDryRun(name string) string {
+	cr, _ := ExecuteChainAllow([]Packet{{
+		Opcode: "EXECUTE_PATTERN",
+		Args: map[string]interface{}{
+			"skill_execute": name,
+		},
+	}}, 100000, 60000, true)
+	if cr.Result != "" {
+		return cr.Result
+	}
+	return fmt.Sprintf("EXECUTE_PATTERN dry-run=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
+}
