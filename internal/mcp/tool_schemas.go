@@ -393,6 +393,46 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 
+	// Orchestrator Operations (6-phase pipeline)
+	{
+		Name:        "ORCH_CLASSIFY",
+		Description: "Phase 1: CLASSIFY intent into domain/scenario/safety-level. Input: 'intent' (natural language task). Output: domain, scenario, confidence, safety_level.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"intent": map[string]interface{}{
+					"type":        "string",
+					"description": "Natural language task description (e.g. 'commit these files to git')",
+				},
+			},
+			"required": []string{"intent"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_PLAN",
+		Description: "Phase 2: PLAN tokenized OpPacket chain from classified domain/scenario. Input: domain, scenario, optional args JSON. Output: plan array with opcode sequence + energy costs.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"domain": map[string]interface{}{
+					"type":        "string",
+					"description": "Domain from CLASSIFY output (git, io, build, etc.)",
+				},
+				"scenario": map[string]interface{}{
+					"type":        "string",
+					"description": "Scenario name (atomic_commit, read_file, build_and_test)",
+				},
+				"args": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional JSON args for the scenario",
+				},
+			},
+			"required": []string{"domain", "scenario"},
+		},
+		Group:       "orchestrator",
+	},
+
 	// Git Operations
 	{
 		Name:        "GIT_STATUS",
