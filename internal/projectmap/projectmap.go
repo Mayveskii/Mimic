@@ -201,7 +201,19 @@ func (pm *ProjectMap) indexFileTx(tx executor, absPath, rel string) error {
 	}
 
 	if lang == "go" {
-		syms, imps := parseGo(data)
+		// PR2: AST-first for precision (< astThreshold), regex fallback for scale.
+		// AST captures full signatures + receiver types; regex handles 100K+ files fast.
+		var syms []Symbol
+		var imps []string
+		if len(data) < astThreshold {
+			var ok bool
+			syms, imps, ok = parseGoAST(data, rel)
+			if !ok {
+				syms, imps = parseGo(data) // parse error → fallback
+			}
+		} else {
+			syms, imps = parseGo(data)
+		}
 		for _, s := range syms {
 			tx.Exec("INSERT INTO symbols(name, type, file_id, line, signature) VALUES(?,?,?,?,?)",
 				s.Name, s.Type, fileID, s.Line, s.Signature)
