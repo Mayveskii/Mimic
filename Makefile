@@ -75,6 +75,10 @@ compile-mesh:
 	$(GO) build -o bin/compile-mesh ./cmd/compile-mesh
 	./bin/compile-mesh data/mesh/text data/mesh/slots.bin
 
+# gen-skill-contracts: YAML -> C header for EXECUTE_PATTERN skill lookup (PR4)
+gen-skill-contracts:
+	python3 scripts/gen_skill_contracts.py data/mesh/skill_contracts.yaml core/skill_contracts.h
+
 # ============================================================================
 # Tests
 # ============================================================================

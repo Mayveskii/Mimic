@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include "skill_contracts.h"
 
 /* ============================================================================
  * Pattern Execution (OP_EXECUTE_PATTERN = 0xD0)
@@ -29,6 +30,27 @@ static const char* pattern_get_arg_str(OpPacketEx* packet, const char* key) {
     for (size_t i = 0; i < packet->arg_count; i++) {
         if (strcmp(packet->args[i].key, key) == 0 && packet->args[i].type == ARG_TYPE_STRING) {
             return packet->args[i].value.s;
+        }
+    }
+    return NULL;
+}
+
+
+/* FNV-1a hash for skill name lookup (matches gen_skill_contracts.py) */
+static uint32_t fnv1a(const char* s) {
+    uint32_t h = 0x811c9dc5u;
+    while (*s) { h ^= (uint8_t)*s++; h *= 0x01000193u; }
+    return h;
+}
+
+/* Look up a skill contract by name. Returns pointer or NULL. */
+static const SkillContract* find_skill_contract(const char* name) {
+    if (!name || !*name) return NULL;
+    uint32_t target = fnv1a(name);
+    for (int i = 0; i < SKILL_CONTRACT_COUNT; i++) {
+        if (g_skill_contracts[i].name_hash == target &&
+            strcmp(g_skill_contracts[i].name, name) == 0) {
+            return &g_skill_contracts[i];
         }
     }
     return NULL;
@@ -131,9 +153,35 @@ int exec_execute_pattern(OpPacketEx* packet) {
     const char* action_bytes = pattern_get_arg_str(packet, "action_bytes");
     const char* slot_id = pattern_get_arg_str(packet, "slot_id");
     
+    /* MODE 0: Named skill contract lookup (PR4 — checked FIRST, no action_bytes needed) */
+    const char* skill_name = pattern_get_arg_str(packet, "skill_name");
+    if (skill_name && *skill_name) {
+        const SkillContract* sc = find_skill_contract(skill_name);
+        if (!sc) {
+            snprintf(packet->result, sizeof(packet->result),
+                "{\"error\":\"skill not found: %s\",\"available_count\":%d}",
+                skill_name, SKILL_CONTRACT_COUNT);
+            packet->result_len = strlen(packet->result);
+            return ERR_BAD_ARGS;
+        }
+        char* p2 = packet->result;
+        size_t rem2 = sizeof(packet->result);
+        int n2 = snprintf(p2, rem2,
+            "{\"skill\":\"%s\",\"mode\":\"contract_lookup\","
+            "\"when_to_use\":\"%.200s\",\"when_not_to_use\":\"%.200s\","
+            "\"preconditions\":\"%.200s\",\"step_count\":%d,"
+            "\"procedure_preview\":\"%.300s\"}",
+            sc->name, sc->when_to_use, sc->when_not_to_use,
+            sc->preconditions, sc->step_count, sc->procedure_json);
+        p2 += n2; rem2 -= n2;
+        if (rem2 > 4) snprintf(p2, rem2, "}");
+        packet->result_len = strlen(packet->result);
+        return ERR_OK;
+    }
+
     if (!action_bytes || strlen(action_bytes) == 0) {
         snprintf(packet->result, sizeof(packet->result),
-                 "{\"error\":\"EXECUTE_PATTERN requires 'action_bytes'\"}");
+                 "{\"error\":\"EXECUTE_PATTERN requires 'action_bytes' or 'skill_name'\"}");
         return ERR_BAD_ARGS;
     }
     

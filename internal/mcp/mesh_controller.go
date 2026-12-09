@@ -130,13 +130,28 @@ func (h *MeshController) HandleMeshStatus() map[string]interface{} {
 // carry Actions[] sequences that EXECUTE_PATTERN parses natively. Falls back
 // to gob PatternSlot.ActionBytes for legacy slots.
 func (h *MeshController) HandleExecutePattern(args map[string]interface{}) map[string]interface{} {
+	// PR4: named skill contract lookup FIRST (no registry needed — pure C-core lookup)
+	skillName, _ := args["skill_name"].(string)
+	if skillName != "" {
+		result := cgo.ExecuteSkillContract(skillName)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
+	}
+
 	if h.registry == nil {
 		return meshError("mesh not initialized")
+	}
+	if skillName != "" {
+		result := cgo.ExecuteSkillContract(skillName)
+		return map[string]interface{}{
+			"content": []map[string]string{{"type": "text", "text": result}},
+		}
 	}
 
 	slotID, _ := args["slot_id"].(string)
 	if slotID == "" {
-		return meshError("'slot_id' is required")
+		return meshError("'slot_id' or 'skill_name' is required")
 	}
 
 	// PR1 fix: check text-native slots first (primary surface for distilled patterns)
