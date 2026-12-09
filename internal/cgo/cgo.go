@@ -1,5 +1,9 @@
 package cgo
 
+import (
+	"encoding/json"
+)
+
 /*
 #cgo CFLAGS: -I../../core
 #cgo LDFLAGS: -L../../core -lcore -lm -lcrypto
@@ -200,6 +204,71 @@ func ExecuteChainAllow(packets []Packet, budgetTokens, budgetTimeMS float32, all
 		return cr, fmt.Errorf("execution failed: code=%d", int(result))
 	}
 	return cr, nil
+}
+
+// ExecuteOrchestrator runs the 6-phase orchestrator pipeline via cgo bridge.
+// Input: map with "intent" for CLASSIFY phase, or domain/scenario/args for PLAN onwards.
+func ExecuteOrchestrator(args map[string]interface{}) (map[string]interface{}, error) {
+	var chain []Packet
+
+	if intent, ok := args["intent"].(string); ok && len(intent) > 0 {
+		// Phase 1: CLASSIFY only
+		pkt := Packet{Opcode: "ORCH_CLASSIFY", Args: map[string]interface{}{"intent": intent}}
+		chain = append(chain, pkt)
+	} else if domain, ok1 := args["domain"].(string); ok1 && len(domain) > 0 {
+		scenario, ok2 := args["scenario"].(string)
+		if !ok2 || len(scenario) == 0 {
+			return nil, fmt.Errorf("ExecuteOrchestrator PLAN requires both 'domain' and 'scenario'")
+		}
+		// Phase 2+: PLAN onwards (future: validate/exec/respond chaining)
+		pktArgs := map[string]interface{}{
+			"domain":   domain,
+			"scenario": scenario,
+		}
+		if v, ok := args["args"].(string); ok {
+			pktArgs["args"] = v
+		}
+		pkt := Packet{Opcode: "ORCH_PLAN", Args: pktArgs}
+		chain = append(chain, pkt)
+	} else {
+		return nil, fmt.Errorf("ExecuteOrchestrator requires 'intent' (for classify) or 'domain'+'scenario' (for plan)")
+	}
+
+	cr, err := ExecuteChainAllow(chain, 100000, 60000, true)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse result JSON into Go map (result is nested in "content" text array)
+	text := ""
+	if len(cr.Result) > 0 {
+		var resp struct {
+			Result struct {
+				Text string `json:"text"`
+			} `json:"result"`
+		}
+		_ = json.Unmarshal([]byte(cr.Result), &resp) // ignore error; fallback below
+		text = resp.Result.Text
+		if text == "" {
+			text = cr.Result
+		}
+	}
+
+	var out map[string]interface{}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, fmt.Errorf("orchestrator returned non-JSON result: %s", text[:min(len(text), 200)])
+	}
+	out["_valid"] = cr.Valid
+	out["_error_code"] = cr.ErrorCode
+	out["_energy_used"] = float32(cr.EnergyUsed)
+	out["_latency_us"] = float32(cr.LatencyUS)
+
+	return out, nil
+}
+
+func min(a, b int) int {
+	if a < b { return a }
+	return b
 }
 
 // GetAvailableTools returns a list of registered opcodes as tool names.
