@@ -328,9 +328,11 @@ func ExecuteSkillDryRun(name string) string {
 func ExecuteSkillVerified(name string) string {
 	cr, _ := ExecuteChainAllow([]Packet{{
 		Opcode: "EXECUTE_PATTERN",
-		Args: map[string]interface{}{"skill_execute_verified": name},
+		Args:   map[string]interface{}{"skill_execute_verified": name},
 	}}, 100000, 60000, true)
-	if cr.Result != "" { return cr.Result }
+	if cr.Result != "" {
+		return cr.Result
+	}
 	return fmt.Sprintf("EXECUTE_PATTERN verified=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }
 
@@ -338,8 +340,12 @@ func ExecuteSkillVerified(name string) string {
 // Safety gate: explicit_allow must be true; dangerous skills checked by caller.
 func ExecuteSkillReal(name string, allow bool) string {
 	args := map[string]interface{}{"skill_execute_real": name}
-	if allow { args["explicit_allow"] = "true" }
+	if allow {
+		args["explicit_allow"] = "true"
+	}
 	cr, _ := ExecuteChainAllow([]Packet{{Opcode: "EXECUTE_PATTERN", Args: args}}, 100000, 60000, true)
-	if cr.Result != "" { return cr.Result }
+	if cr.Result != "" {
+		return cr.Result
+	}
 	return fmt.Sprintf("EXECUTE_PATTERN real=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }

@@ -341,7 +341,7 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 				delete(args, "query")
 			}
 		}
-		
+
 		pkt, err := cgo.PacketFromToolCall(params.Name, args)
 		if err != nil {
 			resp.Error = &JSONRPCError{Code: -32602, Message: "Unknown tool: " + params.Name}

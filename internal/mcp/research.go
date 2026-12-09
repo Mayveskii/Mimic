@@ -289,19 +289,19 @@ func (h *Research) HandleWebFetch(args map[string]interface{}) map[string]interf
 
 		if r.Text != "" {
 			originalLen := len(r.Text)
-			
+
 			// Apply aggressive compression config for maximum signal density
 			compressed := rtk.Compress(r.Text, rtk.ContentText, rtk.AggressiveConfig())
-			
+
 			// Truncate if still too long after compression
 			if len(compressed) > maxChars {
 				compressed = compressed[:maxChars] + "...[truncated]"
 			}
-			
+
 			reductionPct := float64(originalLen-len(compressed)) / float64(originalLen) * 100
-			b.WriteString(fmt.Sprintf("Compressed (%d → %d chars, %.0f%% reduction):\n%s\n\n", 
+			b.WriteString(fmt.Sprintf("Compressed (%d → %d chars, %.0f%% reduction):\n%s\n\n",
 				originalLen, len(compressed), reductionPct, compressed))
-			
+
 			totalOriginal += originalLen
 			totalCompressed += len(compressed)
 		} else {
@@ -312,7 +312,7 @@ func (h *Research) HandleWebFetch(args map[string]interface{}) map[string]interf
 	// Summary stats
 	if totalOriginal > 0 {
 		overallReduction := float64(totalOriginal-totalCompressed) / float64(totalOriginal) * 100
-		b.WriteString(fmt.Sprintf("\n=== SUMMARY ===\nTotal: %d → %d chars (%.0f%% overall reduction)\n", 
+		b.WriteString(fmt.Sprintf("\n=== SUMMARY ===\nTotal: %d → %d chars (%.0f%% overall reduction)\n",
 			totalOriginal, totalCompressed, overallReduction))
 	}
 

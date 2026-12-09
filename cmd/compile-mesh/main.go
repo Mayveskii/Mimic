@@ -8,9 +8,10 @@
 // it exists, the head's sugarthrill augmentation runs on the compiled mesh.
 //
 // MCSK layout (core/allstartz.c — the C side that reads it):
-//   header 24B: 'MCSK' | u32be ver=2 | u64be n_slots | u64be text_start
-//   per slot 400B: int8 vec[384] | u32be text off | u32be text len | f64be weight
-//   text pool at text_start: raw bytes (len from the slot header)
+//
+//	header 24B: 'MCSK' | u32be ver=2 | u64be n_slots | u64be text_start
+//	per slot 400B: int8 vec[384] | u32be text off | u32be text len | f64be weight
+//	text pool at text_start: raw bytes (len from the slot header)
 //
 // usage: compile-mesh [textdir] [outfile]
 // defaults: data/mesh/text  data/mesh/slots.bin
