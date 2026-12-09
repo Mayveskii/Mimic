@@ -2,15 +2,17 @@
 
 ## What This Is
 
-Mimic is a standalone MCP server with a C-core. It is an **optional tool** that any AI-agent can call — the same way it calls bash, grep, or any other MCP tool. The agent is fully autonomous and works without Mimic. When the agent chooses to call Mimic, it gets help packaging an OpPacket chain — partially or fully — backed by distilled patterns from production code and behaviors borrowed from proven implementations.
+Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. It is an **optional tool**: the agent stays fully autonomous; Mimic provides known-path memory (13282 distilled TextSlots), compiled skill contracts with Zep applicability≠procedure semantics, AST-enhanced semantic code search, verified execution sandboxes with rollback plans, HITL approval gates for dangerous ops, and a closed learning loop where successful trajectories distill into reusable prefabs. Every operation is validated before execution, measured per-op, and chargeable via starweight sugar persistence across calls.
 
 ## Rules
 
-1. No action without user permission
-2. Facts only — nothing invented
-3. Semantics before code — no function without a row in SEMANTICS.md
+1. No action without user permission (dangerous ops additionally require ApprovalGate pre-approval)
+2. Facts only — nothing invented (VERIFY_STATE judge gates experience writes)
+3. Semantics before code — OPCODE_SPEC.md is the operative document (SEMANTICS.md cited historically does not exist in repo; verified via git history)
 4. No file edits without permission
-5. Every non-trivial decision = ADR
+5. Every non-trivial decision = ADR (docs/adr/, currently 0001-0015)
+6. Compile before execute — trajectories become skill prefabs, never re-derived per task
+7. Fail-closed safety — timeouts deny, coverage gaps declare honestly
 
 ## Project Structure
 
