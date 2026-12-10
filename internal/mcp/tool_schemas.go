@@ -393,6 +393,115 @@ var DefaultSchemas = []ToolSchema{
 		},
 	},
 
+	// Orchestrator Operations (6-phase pipeline)
+	{
+		Name:        "ORCH_CLASSIFY",
+		Description: "Phase 1: CLASSIFY intent into domain/scenario/safety-level. Input: 'intent' (natural language task). Output: domain, scenario, confidence, safety_level.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"intent": map[string]interface{}{
+					"type":        "string",
+					"description": "Natural language task description (e.g. 'commit these files to git')",
+				},
+			},
+			"required": []string{"intent"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_PLAN",
+		Description: "Phase 2: PLAN tokenized OpPacket chain from classified domain/scenario. Input: domain, scenario, optional args JSON. Output: plan array with opcode sequence + energy costs.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"domain": map[string]interface{}{
+					"type":        "string",
+					"description": "Domain from CLASSIFY output (git, io, build, etc.)",
+				},
+				"scenario": map[string]interface{}{
+					"type":        "string",
+					"description": "Scenario name (atomic_commit, read_file, build_and_test)",
+				},
+				"args": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional JSON args for the scenario",
+				},
+			},
+			"required": []string{"domain", "scenario"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_VALIDATE",
+		Description: "Phase 3: VALIDATE the planned chain before execution. Checks conflict matrix, energy budget, permissions. META_INVARIANT guarantee. Input: 'plan' (JSON from ORCH_PLAN). Output: valid=true/false, conflict_check, budget_check, permission_check.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"plan": map[string]interface{}{
+					"type":        "string",
+					"description": "Plan JSON from ORCH_PLAN output",
+				},
+			},
+			"required": []string{"plan"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_EXEC",
+		Description: "Phase 4: EXECUTE the validated chain via ops_execute_chain(). Tracks latency per op, handles rollback on ATOMIC failure. Input: 'plan' (JSON from ORCH_PLAN). Output: executed=true/false, steps_completed, total_latency_ns.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"plan": map[string]interface{}{
+					"type":        "string",
+					"description": "Plan JSON from ORCH_PLAN output",
+				},
+			},
+			"required": []string{"plan"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_VERIFY",
+		Description: "Phase 5: VERIFY post-execution with 2-vote for critical ops. Verifier A checks output correctness, Verifier B checks invariant preservation. Input: 'result' (exec result JSON), optional verifier_count. Output: verified=true/false, vote_a, vote_b, confidence.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"result": map[string]interface{}{
+					"type":        "string",
+					"description": "Execution result JSON from ORCH_EXEC",
+				},
+				"verifier_count": map[string]interface{}{
+					"type":        "integer",
+					"description": "Number of verifiers (default 2)",
+					"default":     2,
+				},
+			},
+			"required": []string{"result"},
+		},
+		Group:       "orchestrator",
+	},
+	{
+		Name:        "ORCH_RESPOND",
+		Description: "Phase 6: RESPOND assemble final response with status, metrics, provenance. Returns structured result per RPC_FORMAT spec. Input: 'exec_result', 'verify_result'. Output: status=success/failure, artifacts, metrics, validation_report.",
+		InputSchema: map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"exec_result": map[string]interface{}{
+					"type":        "string",
+					"description": "Execution result JSON from ORCH_EXEC",
+				},
+				"verify_result": map[string]interface{}{
+					"type":        "string",
+					"description": "Verification result JSON from ORCH_VERIFY",
+				},
+			},
+			"required": []string{"exec_result"},
+		},
+		Group:       "orchestrator",
+	},
+
 	// Git Operations
 	{
 		Name:        "GIT_STATUS",

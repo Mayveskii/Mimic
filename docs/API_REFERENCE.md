@@ -52,7 +52,7 @@ Responses return `{"result": {"content": [{"type": "text", "text": "..."}]}}`. E
 ---
 
 ### MESH_QUERY
-**Purpose**: Hybrid search over Go text-native registry (13282 distilled TextSlots from etcd/k8s/vllm/nuclei distillation). Combines FTS keyword search + semantic embedding ranking.
+**Purpose**: Hybrid search over Go text-native registry (14082 distilled TextSlots from etcd/k8s/vllm/nuclei distillation). Combines FTS keyword search + semantic embedding ranking.
 
 **Arguments**:
 - `query` (string, required): Search terms

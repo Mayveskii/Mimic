@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/Mayveskii/Mimic/internal/cgo"
@@ -295,6 +296,24 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 			resp.Result = s.head.HandleHeadAdvise(params.Arguments)
 			return resp
 		}
+
+		// Orchestrator 6-phase pipeline: CLASSIFY→PLAN→VALIDATE→EXEC→VERIFY→RESPOND
+		if strings.HasPrefix(params.Name, "ORCH_") {
+			result, err := cgo.ExecuteOrchestrator(params.Arguments)
+			if err != nil {
+				resp.Result = map[string]interface{}{
+					"content": []map[string]string{{"type": "text", "text": fmt.Sprintf("orchestrator error: %v", err)}},
+					"isError": true,
+				}
+				return resp
+			}
+			b, _ := json.MarshalIndent(result, "", "  ")
+			resp.Result = map[string]interface{}{
+				"content": []map[string]string{{"type": "text", "text": string(b)}},
+			}
+			return resp
+		}
+
 		// Telemetry: runtime-measured per-op wall time (real energy profile).
 		if params.Name == "OPS_STATUS" {
 			text := cgo.MeasureSnapshot()
@@ -341,7 +360,7 @@ func (s *Server) handleRequest(req JSONRPCRequest) *JSONRPCResponse {
 				delete(args, "query")
 			}
 		}
-		
+
 		pkt, err := cgo.PacketFromToolCall(params.Name, args)
 		if err != nil {
 			resp.Error = &JSONRPCError{Code: -32602, Message: "Unknown tool: " + params.Name}

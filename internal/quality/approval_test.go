@@ -65,7 +65,10 @@ func TestApprovalGate_TimeoutFailClosed(t *testing.T) {
 }
 
 func TestIsDangerousOp(t *testing.T) {
-	tests := []struct{ op string; want bool }{
+	tests := []struct {
+		op   string
+		want bool
+	}{
 		{"GIT_COMMIT", true},
 		{"GIT_PUSH", true},
 		{"SYS_EXEC", true},

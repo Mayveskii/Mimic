@@ -72,7 +72,7 @@ docker run -p 1337:1337 -v $(pwd)/.mimic:/app/.mimic mimic:latest
 ```bash
 make compile-mesh
 ```
-This compiles `data/mesh/text/*.md` (13282 TextSlots) into `data/mesh/slots.bin` (~10.2 MiB). Required for SUGARTHRILL/MESH_QUERY to return results.
+This compiles `data/mesh/text/*.md` (14082 TextSlots) into `data/mesh/slots.bin` (~12 MiB). Required for SUGARTHRILL/MESH_QUERY to return results.
 
 ### 2. Index Repository Corpus (PROJECT_MAP)
 ```bash
@@ -177,7 +177,7 @@ Reasoning = HEAD_ADVISE relevance guard. Mesh augmentation = SUGARTHRILL prefix-
 ## Production Deployment Checklist
 
 - [ ] Build from clean checkout (`make clean && make build`)
-- [ ] Compile mesh (`make compile-mesh`) — verify slots.bin size ~10 MiB
+- [ ] Compile mesh (`make compile-mesh`) — verify slots.bin size ~12 MiB
 - [ ] Index target repository (PROJECT_MAP_INDEX or batch script)
 - [ ] Run test suite (`make core-test` + `go test ./internal/...`) — all green
 - [ ] Verify skill lookup via MCP (atomic_commit returns step_count=4)

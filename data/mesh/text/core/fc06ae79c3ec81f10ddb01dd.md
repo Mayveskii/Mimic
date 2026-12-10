@@ -1,0 +1,50 @@
+# Slot: fc06ae79c3ec81f10ddb01dd
+## Domain
+core
+
+## Invariant
+ops.h
+
+## Context
+    OP_ENCRYPT_AES  = 0x74,
+    OP_DECRYPT_AES  = 0x75,
+
+    /* System (0x80-0x8F) */
+    OP_SYS_EXEC         = 0x80,
+    OP_SYS_ENV_GET      = 0x81,
+    OP_SYS_ENV_SET      = 0x82,
+    OP_SYS_FILE_EXISTS  = 0x83,
+    OP_SYS_DIR_CREATE   = 0x84,
+    OP_SYS_DIR_REMOVE   = 0x85,
+    OP_SYS_FILE_COPY    = 0x86,
+    OP_SYS_FILE_MOVE    = 0x87,
+    OP_SYS_FILE_DELETE  = 0x88,
+    OP_SYS_CHMOD        = 0x89,
+    OP_SYS_FILE_READ    = 0x8A,
+    OP_FILE_EDIT        = 0x8B,  /* Replace text in file: oldString -> newString */
+    OP_FILE_INSERT      = 0x8C,  /* Insert text at offset */
+    OP_FILE_DELETE_RANGE = 0x8D, /* Delete text range [start, end] */
+
+    /* Session / Orchestrator (0x90-0x9A) */
+    OP_SESS_BUDGET_CHECK    = 0x90,
+    OP_SESS_CONTEXT_APPEND  = 0x91,
+    OP_SESS_DENIAL_RECORD   = 0x92,
+    OP_SESS_SNAPSHOT        = 0x93,
+    OP_SESS_COMPRESS        = 0x94,
+    OP_ORCH_CLASSIFY        = 0x95,
+    OP_ORCH_PLAN            = 0x96,
+    OP_ORCH_VALIDATE        = 0x97,
+    OP_ORCH_EXEC            = 0x98,
+    OP_ORCH_VERIFY          = 0x99,
+    OP_ORCH_RESPOND         = 0x9A,
+
+    /* Research (0xA0-0xAC) */
+    OP_RESEARCH_HYPOTHESIS_CREATE     = 0xA0,
+
+## Embedding
+AAAB/wL5AQABAAD+AAAAAAL+Af8BAAIAAgAAAAD+AgAA+QD/AP8A9wAAAv8BAAX/AP4A/wAAAPkC/wAAAP8A/wD/AAAAAAEAAAAB/wAAAQAA+wAABgAAAAIAAP8AAAD+AwAAAAAAAwADAAD5AQAAAAAAAf8A9gAAAAAB/wAAAQAB/AAAAAAAAAAAAwAAAAH/APwAAAEAAf8AAAL/AwAA/wEAAP8AAAP9AAABAAD/AP8BAAAAAgAAAAD+AP8AAAIAAv4C/wD+AQAEAAAAAv8A/QEAAP8A/AH+AvkAAAEAAP4AAAD+AP8A+gAAAAAAAAEAAAAA/wD/AP4AAAAAAv8CAAD+AP0A/AAAAP8AAAD/AQAJ/wD/AP8GAAAAAAAC/wAAAAAD/wD/AAAC/gj6APYA9wAAAgACAAAAAf4BAAAAAP8AAAEAAAABAAAAAQADAAAAAQAA/wAAAP8AAAD+AAAAAAcAAAASAAEAAP4AAAAAAgAC/gL/AgAA/wH/CAAAAAEA
+
+## Metadata
+- source: core/ops.h
+- weight: 1.50
+

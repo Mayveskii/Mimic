@@ -2,7 +2,7 @@
 
 ## What This Is
 
-Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. It is an **optional tool**: the agent stays fully autonomous; Mimic provides known-path memory (13282 distilled TextSlots), compiled skill contracts with Zep applicability≠procedure semantics, AST-enhanced semantic code search, verified execution sandboxes with rollback plans, HITL approval gates for dangerous ops, and a closed learning loop where successful trajectories distill into reusable prefabs. Every operation is validated before execution, measured per-op, and chargeable via starweight sugar persistence across calls.
+Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. It is an **optional tool**: the agent stays fully autonomous; Mimic provides known-path memory (14082 distilled TextSlots across ai/core/nuclei/specs domains), compiled skill contracts with Zep applicability≠procedure semantics, AST-enhanced semantic code search, verified execution sandboxes with rollback plans, HITL approval gates for dangerous ops, and a closed learning loop where successful trajectories distill into reusable prefabs. Every operation is validated before execution, measured per-op, and chargeable via starweight sugar persistence across calls.
 
 ## Rules
 
@@ -13,10 +13,11 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
 5. Every non-trivial decision = ADR (docs/adr/, currently 0001-0015)
 6. Compile before execute — trajectories become skill prefabs, never re-derived per task
 7. Fail-closed safety — timeouts deny, coverage gaps declare honestly
-8. **AGENT DIRECTLY USES MIMIC TOOLS** — assistant personally calls bin/mimic via shell for each workflow step. Not qwen, not harness, not colibri. The agent IS the user of Mimic tools during development and optimization work. Every tool call shows real C-core output with measured latencies.
+8. **AGENT DIRECTLY USES MIMIC TOOLS VIA MCP** — assistant calls Mimic tools through MCP connection (docker exec / TCP daemon). Not raw shell git/grep, not model guessing. Every tool call returns validated C-core output with measured latency per op.
 9. **LOGIC FIRST THEN ACTION** — always plan and reason before executing. Analyze dialogue history index rules don't skip owner directives. If owner says "do X" don't drift into "but what about Y". Complete the ordered steps exactly as specified.
 10. **FULL FRONTIER LANDSCAPE MANDATORY** — every component decision must reference the COMPLETE list of frontier systems documented in this file's "Frontier Landscape" section. Do not narrow to a subset. Check the full section before making any comparison.
 11. **DATA SOURCES ARE ASSET NOT NOISE** — data/sources contains OCR benchmark results metrics that provide advantage for task solving through semantic comment analysis. Don't treat as junk to exclude but separate indexing layer that extracts insights from annotations metadata.
+12. **READ FILES BEFORE ANSWERING ABOUT THEM** — never describe script functionality database schema file contents without first reading actual source code. If owner asks "what does X do" answer must be based on verified content not assumptions documentation comments or memory of previous sessions. Always use read tool before making claims about any file in repository.
 
 ## Frontier-Oriented Workflow Rules (Owner Directive 2026-12-09)
 
@@ -38,9 +39,9 @@ Mimic is a standalone MCP server + deterministic C-core runtime for AI agents. I
    - VERIFY_STATE: charge starweight if correct
    - Repeat for next subtask
 
-### Why This Matters for Weak Models
+### Why This Matters for Local Deployment Models
 
-Weak models (qwen4 level) cannot plan optimally alone. HEAD_ADVISE provides:
+Small-context models with limited reasoning depth benefit from known-path memory most. HEAD_ADVISE provides:
 - **Proven paths from distilled production patterns** — no re-derivation needed
 - **Step-by-step guidance** — reduces cognitive load per decision
 - **Error prevention** — known failure modes already encoded in mesh
@@ -112,7 +113,7 @@ Mimic implements **compiled C-core version** of these frontier patterns:
 - Eval suite = longshortlabs named-case gating
 - Workspace registry = Octipus multi-repo context
 
-The innovation is **deterministic C-core compilation** of these patterns vs runtime web queries or Python-only implementations. 13282 distilled slots in binary MCSK format vs external API calls.
+The innovation is **deterministic C-core compilation** of these patterns vs runtime web queries or Python-only implementations. 14082 distilled slots in binary MCSK format (12 MiB, mmap-scanned at µs) vs external API calls.
 
 This is the complete frontier reference. Every workflow decision must compare against these established patterns and cite which frontier principle applies.
 
@@ -155,7 +156,7 @@ Mimic/
 ├── internal/
 │   ├── mcp/               ← MCP server (JSON-RPC, stdio/TCP)
 │   │   ├── mcp.go         ← Server, fast path routing
-│   │   ├── tool_schemas.go← 49 tool schemas with Group field
+│   │   ├── tool_schemas.go← 89 tool schemas with Group field
 │   │   ├── mesh_handler.go← MESH_QUERY, EXECUTE_PATTERN, MESH_AUTO_APPLY
 │   │   ├── projectmap_handler.go ← PROJECT_MAP_*, WORKSPACE_SYNTHESIZE
 │   │   ├── plan_handler.go← PLAN_GENERATE (validates via C-core)

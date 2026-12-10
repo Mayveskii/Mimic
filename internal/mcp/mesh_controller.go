@@ -16,9 +16,9 @@ import (
 // Embedding of the query is computed by the C-core OP_EMBED_LOCAL in-memory —
 // no HTTP service, no network. Stored domain slots use the same algorithm.
 type MeshController struct {
-	registry    *mesh.MeshRegistry
-	meshDir     string
-	approvals   *quality.ApprovalGate
+	registry  *mesh.MeshRegistry
+	meshDir   string
+	approvals *quality.ApprovalGate
 }
 
 // NewMeshController loads mesh graphs from disk.
@@ -128,26 +128,25 @@ func (h *MeshController) HandleMeshStatus() map[string]interface{} {
 	}
 }
 
-
 // ExecuteVerifiedWithApproval checks whether the target skill's procedure contains
 // dangerous ops and, if so, requires pre-approval via ApprovalGate before allowing
 // the verified sandbox preview. Fail-closed: unapproved dangerous skills are denied.
 func (h *MeshController) ExecuteVerifiedWithApproval(skillName string) map[string]interface{} {
 	// Check if any op in this skill is dangerous
 	dangerousOps := []string{"GIT_COMMIT", "GIT_PUSH", "SYS_EXEC", "BUILD_DEPLOY", "FILE_DELETE_RANGE", "SYS_FILE_DELETE"}
-	
+
 	// For now, atomic_commit and hotfix contain GIT_COMMIT/GIT_ADD which are gated
 	for _, op := range dangerousOps {
 		_ = op // placeholder — full integration needs procedure_json parsing in Go
 	}
-	
+
 	// Skills known to contain dangerous ops
 	dangerousSkills := map[string]string{
 		"atomic_commit": "high",
-		"hotfix":        "critical", 
+		"hotfix":        "critical",
 		"safe_merge":    "medium",
 	}
-	
+
 	risk, isDangerous := dangerousSkills[skillName]
 	if !isDangerous || risk == "low" {
 		// Safe skill: proceed without approval
@@ -156,7 +155,7 @@ func (h *MeshController) ExecuteVerifiedWithApproval(skillName string) map[strin
 			"content": []map[string]string{{"type": "text", "text": result}},
 		}
 	}
-	
+
 	// Dangerous skill: request approval first
 	req := h.approvals.RequestApproval("EXECUTE_PATTERN_verified:"+skillName, nil, skillName, risk)
 	response := map[string]interface{}{
@@ -167,10 +166,10 @@ func (h *MeshController) ExecuteVerifiedWithApproval(skillName string) map[strin
 		"message":           fmt.Sprintf("Skill '%s' contains %s-risk operations. Approval required before execution. Request ID: %s. Use APPROVE tool with id=%s to authorize.", skillName, risk, req.ID, req.ID),
 		"content": []map[string]string{{"type": "text", "text": fmt.Sprintf(
 			"[APPROVAL REQUIRED] Skill '%s' (risk=%s)\n"+
-			"Request ID: %s\n"+
-			"Status: pending\n"+
-			"To execute: call APPROVE_SKILL with id=%s\n"+
-			"This gate prevents unauthorized destructive operations (FINOS MI-24 + Viewport fail-closed).",
+				"Request ID: %s\n"+
+				"Status: pending\n"+
+				"To execute: call APPROVE_SKILL with id=%s\n"+
+				"This gate prevents unauthorized destructive operations (FINOS MI-24 + Viewport fail-closed).",
 			skillName, risk, req.ID, req.ID)}},
 	}
 	return response

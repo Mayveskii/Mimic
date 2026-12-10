@@ -105,6 +105,7 @@ type MeshRegistry struct {
 	mu           sync.RWMutex
 	EmbedCache   map[string][EmbedDim]int8 // query text → cached embed
 	filterDomain string                    // optional domain constraint
+	slotsPath    string                    // compiled slots.bin (MCSK) — C-core fast scan path
 }
 
 // NewRegistry creates an empty mesh registry.
@@ -297,6 +298,19 @@ func (mr *MeshRegistry) LookupSlotByID(id string) (*PatternSlot, *SemanticMap) {
 		}
 	}
 	return nil, nil
+}
+
+// TextSlotAt returns the text-native slot at index i (nil when out of range).
+// The index space matches the compiled slots.bin (MCSK) exactly: both sides load
+// the same data/mesh/text tree via LoadAllTextSlots (filepath.Walk lexical order),
+// so the C-core sugarthrill scan's slot indices address this slice directly.
+func (mr *MeshRegistry) TextSlotAt(i int) *TextSlot {
+	mr.mu.RLock()
+	defer mr.mu.RUnlock()
+	if i < 0 || i >= len(mr.textSlots) {
+		return nil
+	}
+	return mr.textSlots[i]
 }
 
 // LookupTextSlotByID finds a text-native slot (ADR-005) by its hex ID.

@@ -233,7 +233,7 @@ func (pm *ProjectMap) QuerySymbol(name string) ([]Symbol, error) {
 	defer pm.mu.RUnlock()
 
 	rows, err := pm.db.Query(`
-		SELECT s.name, s.type, f.path, s.line, s.signature
+		SELECT s.name, s.type, f.path, s.line, s.signature, COALESCE(s.doc_comment, '')
 		FROM symbols s
 		JOIN files f ON s.file_id = f.id
 		WHERE s.name LIKE ? || '%'
@@ -247,7 +247,7 @@ func (pm *ProjectMap) QuerySymbol(name string) ([]Symbol, error) {
 	var out []Symbol
 	for rows.Next() {
 		var s Symbol
-		if err := rows.Scan(&s.Name, &s.Type, &s.File, &s.Line, &s.Signature); err == nil {
+		if err := rows.Scan(&s.Name, &s.Type, &s.File, &s.Line, &s.Signature, &s.DocComment); err == nil {
 			out = append(out, s)
 		}
 	}
@@ -390,6 +390,17 @@ func shouldSkip(rel string, isDir bool) bool {
 		switch p {
 		case ".git", ".github", ".mimic", "vendor", "node_modules", "bin", "dist", "build",
 			".cache", ".opencode", ".vscode", "tmp", "temp":
+			return true
+		}
+	}
+	// data/ is the knowledge layer — an asset served by mesh/HEAD_ADVISE, NOT
+	// source code of this workspace. data/sources (284 foreign repos, 4 GB) and
+	// the compiled/distilled artifacts indexed as "code" produced 167K files of
+	// noise and pushed the synchronous index past the 120s handler timeout.
+	// data/extraction stays indexed: it is this project's own pipeline code.
+	if len(parts) > 1 && parts[0] == "data" {
+		switch parts[1] {
+		case "sources", "mesh", "seeds", "distilled", "matrices", "sessions":
 			return true
 		}
 	}

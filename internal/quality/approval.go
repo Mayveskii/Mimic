@@ -27,37 +27,43 @@ const (
 
 func (s ApprovalStatus) String() string {
 	switch s {
-	case StatusPending: return "pending"
-	case StatusApproved: return "approved"
-	case StatusDenied: return "denied"
-	case StatusTimedOut: return "timed_out"
-	case StatusError: return "error"
-	default: return "unknown"
+	case StatusPending:
+		return "pending"
+	case StatusApproved:
+		return "approved"
+	case StatusDenied:
+		return "denied"
+	case StatusTimedOut:
+		return "timed_out"
+	case StatusError:
+		return "error"
+	default:
+		return "unknown"
 	}
 }
 
 // ApprovalRequest represents a pending dangerous operation awaiting human decision.
 type ApprovalRequest struct {
-	ID          string         `json:"id"`
-	OpName      string         `json:"op_name"`
-	Args        map[string]interface{} `json:"args"`
-	SkillName   string         `json:"skill_name,omitempty"`
-	RiskLevel   string         `json:"risk_level"` // low/medium/high/critical
-	Timestamp   time.Time      `json:"timestamp"`
-	TimeoutAt   time.Time      `json:"timeout_at"`
-	Status      ApprovalStatus `json:"status"`
-	Approver    string         `json:"approver,omitempty"`
-	DenialReason string       `json:"denial_reason,omitempty"`
-	AuditHash   string         `json:"audit_hash"` // SHA256 of request+decision for chain verification
+	ID           string                 `json:"id"`
+	OpName       string                 `json:"op_name"`
+	Args         map[string]interface{} `json:"args"`
+	SkillName    string                 `json:"skill_name,omitempty"`
+	RiskLevel    string                 `json:"risk_level"` // low/medium/high/critical
+	Timestamp    time.Time              `json:"timestamp"`
+	TimeoutAt    time.Time              `json:"timeout_at"`
+	Status       ApprovalStatus         `json:"status"`
+	Approver     string                 `json:"approver,omitempty"`
+	DenialReason string                 `json:"denial_reason,omitempty"`
+	AuditHash    string                 `json:"audit_hash"` // SHA256 of request+decision for chain verification
 }
 
 // ApprovalGate manages pending approvals with timeout-based fail-closed semantics.
 type ApprovalGate struct {
-	mu       sync.RWMutex
-	pending  map[string]*ApprovalRequest
-	history  []*ApprovalRequest
-	maxAge   time.Duration // max time a request can stay pending (fail-closed timeout)
-	auditor  func(req *ApprovalRequest, status ApprovalStatus, reason string) string
+	mu      sync.RWMutex
+	pending map[string]*ApprovalRequest
+	history []*ApprovalRequest
+	maxAge  time.Duration // max time a request can stay pending (fail-closed timeout)
+	auditor func(req *ApprovalRequest, status ApprovalStatus, reason string) string
 }
 
 // NewApprovalGate creates a gate with default 5-minute timeout and hash-chain auditor.
@@ -175,13 +181,13 @@ func (g *ApprovalGate) History() []*ApprovalRequest {
 // IsDangerousOp checks whether an op name requires approval (FINOS MI-24 high-risk list).
 func IsDangerousOp(opName string) bool {
 	dangerous := map[string]bool{
-		"GIT_COMMIT":      true,
-		"GIT_PUSH":        true,
-		"GIT_RESET":       true,
-		"SYS_EXEC":        true,
-		"BUILD_DEPLOY":    true,
+		"GIT_COMMIT":        true,
+		"GIT_PUSH":          true,
+		"GIT_RESET":         true,
+		"SYS_EXEC":          true,
+		"BUILD_DEPLOY":      true,
 		"FILE_DELETE_RANGE": true,
-		"SYS_FILE_DELETE": true,
+		"SYS_FILE_DELETE":   true,
 	}
 	return dangerous[opName]
 }

@@ -1,5 +1,9 @@
 package cgo
 
+import (
+	"encoding/json"
+)
+
 /*
 #cgo CFLAGS: -I../../core
 #cgo LDFLAGS: -L../../core -lcore -lm -lcrypto
@@ -202,6 +206,62 @@ func ExecuteChainAllow(packets []Packet, budgetTokens, budgetTimeMS float32, all
 	return cr, nil
 }
 
+// ExecuteOrchestrator runs the 6-phase orchestrator pipeline via cgo bridge.
+// Input: map with "intent" for CLASSIFY phase, or domain/scenario/args for PLAN onwards.
+func ExecuteOrchestrator(args map[string]interface{}) (map[string]interface{}, error) {
+	var chain []Packet
+
+	if intent, ok := args["intent"].(string); ok && len(intent) > 0 {
+		// Phase 1: CLASSIFY only
+		pkt := Packet{Opcode: "ORCH_CLASSIFY", Args: map[string]interface{}{"intent": intent}}
+		chain = append(chain, pkt)
+	} else if domain, ok1 := args["domain"].(string); ok1 && len(domain) > 0 {
+		scenario, ok2 := args["scenario"].(string)
+		if !ok2 || len(scenario) == 0 {
+			return nil, fmt.Errorf("ExecuteOrchestrator PLAN requires both 'domain' and 'scenario'")
+		}
+		// Phase 2+: PLAN onwards (future: validate/exec/respond chaining)
+		pktArgs := map[string]interface{}{
+			"domain":   domain,
+			"scenario": scenario,
+		}
+		if v, ok := args["args"].(string); ok {
+			pktArgs["args"] = v
+		}
+		pkt := Packet{Opcode: "ORCH_PLAN", Args: pktArgs}
+		chain = append(chain, pkt)
+	} else {
+		return nil, fmt.Errorf("ExecuteOrchestrator requires 'intent' (for classify) or 'domain'+'scenario' (for plan)")
+	}
+
+	cr, err := ExecuteChainAllow(chain, 100000, 60000, true)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse result JSON from C-core (orchestrator writes to packet->result)
+	var out map[string]interface{}
+	if len(cr.Result) > 0 {
+		if err := json.Unmarshal([]byte(cr.Result), &out); err != nil {
+			// Not valid JSON - wrap as plain result
+			out = map[string]interface{}{"raw_result": cr.Result}
+		}
+	} else {
+		// Empty result - return error info
+		out = map[string]interface{}{
+			"error": "orchestrator returned empty result",
+			"valid": cr.Valid,
+		}
+	}
+
+	return out, nil
+}
+
+func min(a, b int) int {
+	if a < b { return a }
+	return b
+}
+
 // GetAvailableTools returns a list of registered opcodes as tool names.
 func GetAvailableTools() []string {
 	return []string{
@@ -328,9 +388,11 @@ func ExecuteSkillDryRun(name string) string {
 func ExecuteSkillVerified(name string) string {
 	cr, _ := ExecuteChainAllow([]Packet{{
 		Opcode: "EXECUTE_PATTERN",
-		Args: map[string]interface{}{"skill_execute_verified": name},
+		Args:   map[string]interface{}{"skill_execute_verified": name},
 	}}, 100000, 60000, true)
-	if cr.Result != "" { return cr.Result }
+	if cr.Result != "" {
+		return cr.Result
+	}
 	return fmt.Sprintf("EXECUTE_PATTERN verified=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }
 
@@ -338,8 +400,12 @@ func ExecuteSkillVerified(name string) string {
 // Safety gate: explicit_allow must be true; dangerous skills checked by caller.
 func ExecuteSkillReal(name string, allow bool) string {
 	args := map[string]interface{}{"skill_execute_real": name}
-	if allow { args["explicit_allow"] = "true" }
+	if allow {
+		args["explicit_allow"] = "true"
+	}
 	cr, _ := ExecuteChainAllow([]Packet{{Opcode: "EXECUTE_PATTERN", Args: args}}, 100000, 60000, true)
-	if cr.Result != "" { return cr.Result }
+	if cr.Result != "" {
+		return cr.Result
+	}
 	return fmt.Sprintf("EXECUTE_PATTERN real=%s code=%d msg=%s", name, cr.ErrorCode, cr.ErrorMessage)
 }

@@ -206,9 +206,8 @@ func parseGoAST(data []byte, filename string) (symbols []Symbol, imports []strin
 			}
 			if d.Recv != nil && len(d.Recv.List) > 0 {
 				sym.Type = "method"
-				if d.Recv.List[0].Type != nil {
-					sym.Signature = formatMethodRecv(d.Recv.List[0].Type) + "." + sym.Signature
-				}
+				// sig already carries the receiver (formatFuncSig writes it) —
+				// prepending again produced '*Head.*Head.func Name(...)'.
 			}
 			symbols = append(symbols, sym)
 		case *ast.GenDecl:
@@ -269,7 +268,9 @@ func formatFuncSig(fn *ast.FuncDecl) string {
 	if fn.Type.Params != nil {
 		b.WriteString("(")
 		for i, p := range fn.Type.Params.List {
-			if i > 0 { b.WriteString(", ") }
+			if i > 0 {
+				b.WriteString(", ")
+			}
 			b.WriteString(formatFieldType(p.Type))
 		}
 		b.WriteString(")")
@@ -277,7 +278,9 @@ func formatFuncSig(fn *ast.FuncDecl) string {
 	if fn.Type.Results != nil && len(fn.Type.Results.List) > 0 {
 		b.WriteString(" (")
 		for i, r := range fn.Type.Results.List {
-			if i > 0 { b.WriteString(", ") }
+			if i > 0 {
+				b.WriteString(", ")
+			}
 			b.WriteString(formatFieldType(r.Type))
 		}
 		b.WriteString(")")
@@ -305,7 +308,9 @@ func formatFieldType(expr ast.Expr) string {
 	case *ast.StarExpr:
 		return "*" + formatFieldType(t.X)
 	case *ast.ArrayType:
-		if t.Len == nil { return "[]" + formatFieldType(t.Elt) }
+		if t.Len == nil {
+			return "[]" + formatFieldType(t.Elt)
+		}
 		return "[...]" + formatFieldType(t.Elt)
 	case *ast.MapType:
 		return "map[" + formatFieldType(t.Key) + "]" + formatFieldType(t.Value)
