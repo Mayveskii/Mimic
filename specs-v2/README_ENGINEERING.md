@@ -113,7 +113,7 @@ domains/<name>/
    - ✅ "Threshold calibrated on real intents (confidence ≥0.90 observed)"
 
 2. **Engineering terminology over marketing speak**
-   - ❌ "weak model becomes strong"
+   - ❌ "small-context model + Mimic = strong model" (oversimplified; see README_ENGINEERING)
    - ✅ "known-space trajectory optimization reduces cognitive load per decision point"
 
 3. **Explicit subsystem boundaries**

@@ -22,7 +22,10 @@ Add them only with real, measured output from actual runs — no estimated "% sa
 ## How to use
 
 ```bash
-./bin/mimic serve            # MCP server: stdio, or `serve --tcp :1337`
+# Via docker exec from OpenCode harness:
+#   echo "...json..." | docker exec -i mimic-daemon /opt/mimic/bin/mimic serve
+# Or standalone TCP daemon:
+#   ./bin/mimic serve --tcp 0.0.0.0:1337
 ```
 
 Then send the JSON-RPC `tools/call` request shown in each recipe. Every Mimic tool

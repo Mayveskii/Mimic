@@ -2,7 +2,7 @@
 
 ## Overview
 
-Mimic exposes ~20+ MCP tools via JSON-RPC 2.0 over stdio or TCP. All tool calls follow the pattern:
+Mimic exposes 89 MCP tools via JSON-RPC 2.0 over stdio or TCP. All tool calls follow the pattern:
 
 ```json
 {"jsonrpc": "2.0", "id": <int>, "method": "tools/call", "params": {"name": "<TOOL_NAME>", "arguments": {...}}}

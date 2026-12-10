@@ -143,7 +143,7 @@ No dedicated health endpoint. Use MCP `tools/list` to verify server responsivene
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize",...}' | ./bin/mimic serve | jq '.result.tools | length'
 ```
-Expected: ~20+ tools listed.
+Expected: 89 tools listed.
 
 ### Performance Metrics
 Stage timings recorded in experience.jsonl (harness-level):

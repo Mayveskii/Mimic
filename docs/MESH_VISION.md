@@ -20,7 +20,7 @@ start*: proven patterns distilled from real repositories, fetched instead of re-
 It is an optional MCP tool: the agent stays autonomous; when it calls Mimic, it gets a validated
 OpPacket chain backed by distilled patterns.
 
-- **Memory:** `data/mesh/slots.bin` — **842,505** pattern slots (verified by `query-slots`).
+- **Memory:** `data/mesh/slots.bin` — **14,082** pattern slots (verified by `query-slots`).
   Format: `MCSK` header (magic | u32 ver | u64be n_slots | u64be text_start) + `n` slots of
   `SLOT_STRIDE = 400` (`int8 vec[384] | u32be off | u32be len | f64be weight`) + a text pool.
 - **C-core** (`core/` → `libcore.a`): deterministic ops in RAM, no network.
@@ -37,7 +37,7 @@ OpPacket chain backed by distilled patterns.
 - **Tested:** `core-test` **25/25 PASS**. Benchmarks (this machine): `braincount` **~2.2 µs** @ N=64,
   `nudgefield` rebuild **~1.1 µs** @ N=256.
 - **Bridge:** Go `internal/cgo` links `libcore.a` (`-lcore -lm -lcrypto`). `query-slots` reproduces
-  the Go reference cosine over all 842,505 slots — **СВЕРКА: СОВПАЛ**.
+  the Go reference cosine over all 14,082 text-native slots — **СВЕРКА: СОВПАЛ**.
 
 ## 2. Core idea
 
@@ -77,7 +77,7 @@ to the model (it never invents a move).
 ## 4. Verified vs aspirational (no blurring)
 
 **Verified — built & tested on this machine:**
-- C-core modules above (25/25 tests); `slots.bin` memory (842,505 slots); cgo bridge; colibri qwen38
+- C-core modules above (25/25 tests); `slots.bin` memory (14,082 text-native slots); cgo bridge; colibri qwen38
   image (`b0a392d8eb53`, upstream v2.4.0).
 
 **Aspirational — planned, NOT implemented, NOT a claim:**
