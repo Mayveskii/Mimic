@@ -235,7 +235,7 @@ These specs describe the DESIRED binary interface. Implementation must match exa
 
 ## How Models Use This
 
-A weak model wants to perform a task. It does not know HOW.
+A local deployment model wants to perform a task. It lacks domain-specific proven patterns.
 
 1. Model expresses intent to Mimic.
 2. Mimic classifies intent → determines domain.

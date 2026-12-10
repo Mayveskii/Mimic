@@ -9,7 +9,7 @@ Pure semantics from sources, structured by domain.
 
 ## What is Mimic?
 
-Mimic is a model amplifier. A weak model + Mimic = a strong model.
+Mimic is a deterministic execution amplifier: known-path memory reduces re-derivation for any model with limited context window.
 
 The model expresses intent. Mimic translates intent into validated, tokenized, measured processes that the model follows step by step. The intelligence is not in the model — it is in the mesh (proven patterns from production code), the conflict matrix (enforced prohibitions), and the energy matrix (measured costs).
 
