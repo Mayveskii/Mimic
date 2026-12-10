@@ -25,7 +25,7 @@
                        │ MCSK binary format
 ┌──────────────────────▼──────────────────────────────────────┐
 │               data/mesh/slots.bin (compiled)                 │
-│         13282 distilled TextSlots · Actions · Gates          │
+│         14082 distilled TextSlots · Actions · Gates          │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -34,7 +34,7 @@
 ### Known-Path Memory
 - **HEAD_ADVISE**: P1 relevance guard (floor 0.45 / high 0.78). High confidence injects control_prefix; moderate returns candidates with model_decides semantics — never invents a best for mismatched areas.
 - **SUGARTHRILL**: cosine-scan compiled mesh (slots.bin), priority-2 wave catch on charged slots, persistent sugar across calls (ADR-0014).
-- **MESH_QUERY**: hybrid search over Go text-native registry (13282 slots from etcd/k8s/vllm/nuclei distillation).
+- **MESH_QUERY**: hybrid search over Go text-native registry (14082 slots from etcd/k8s/vllm/nuclei distillation).
 
 ### Skill Library (Zep Contract Pattern)
 - **EXECUTE_PATTERN**: four input modes — TextSlot markdown Actions[] (distilled patterns), JSON commands, binary embryo patches, shell fallback. Named skill lookup via `skill_name` returns applicability before invocation. Dry-run (`skill_execute`) and verified sandbox preview (`skill_execute_verified`) with pre-snapshot + rollback plan.
@@ -98,7 +98,7 @@ python3 scripts/distill-trajectories.py   # analyze experience.jsonl for new ski
 | `internal/projectmap/` | Code indexing: AST parser, FTS5 store, synthesize |
 | `internal/quality/` | Approval gate: fail-closed HITL, audit hashing |
 | `internal/orchestrator/` | Workflow pipeline: decompose, plan, loop |
-| `data/mesh/text/` | Distilled TextSlot source of truth (13282 .md files) |
+| `data/mesh/text/` | Distilled TextSlot source of truth (14082 .md files) |
 | `data/mesh/skill_contracts.yaml` | Machine-readable skill library |
 | `mimicrya/` | Knowledge maps: behavior sources, repos manifest, workspace registry |
 | `specs-v2/` | Semantic specifications: opcodes, domains, patterns, blueprints |
