@@ -1,35 +1,37 @@
 # Mimic — agents
 
-## Вектор
+## Vector
 
-Mimic — это рантайм, который даёт любой модели оптимальный маршрут к решению
-задачи. Направление принадлежит рантайму; модель подключается и делает работу.
-Поэтому любая модель приходит к одному и тому же результату: маршрут дан
-готовым, а модель — его исполнитель.
+Mimic is a runtime that gives any model the optimal route to a task solution.
+Direction belongs to the runtime; the model connects and does the work. So any
+model reaches the same result: the route is given ready-made, and the model is
+its executor.
 
-Как это устроено — `DESIGN.md`. Frontier-источники для мимикрии поведения —
+How it works — `DESIGN.md`. Frontier sources for behavior mimicry —
 `mimicrya/behavior-sources.yaml`.
 
-## Главный принцип
+## Core principle
 
-- Рантайм — планировщик, модель — исполнитель.
-- Задача раскладывается на минимальные проверенные шаги; модель исполняет
-  по одному шагу, не держа план в голове.
-- На каждый шаг даётся точный контекст, точный формат вызова и проверка
-  «на маршруте ли мы».
-- Откат/ретрай — следствие: шаг, сбивший с маршрута, заменяется следующим
-  известным.
-- Успех дистиллируется обратно в mesh — маршрут становится крепче.
+- The runtime is the planner, the model is the executor.
+- A task is decomposed into minimal verified steps; the model executes one step
+  at a time, never holding the whole plan in its head.
+- Each step gets exact context, exact call format, and an "are we still on the
+  route?" check.
+- Rollback/retry is a consequence, not the essence: a step that left the route
+  is replaced by the next known one.
+- Success is distilled back into the mesh — the route gets stronger for the
+  next task.
 
-## Правила работы над проектом
+## Working rules
 
-- Модель не трогаем — это не задача агента.
-- Поиски + склад ссылок на frontier-материалы (`mimicrya/`) — правило, а не
-  опция.
-- Конкретика; без трактовок-пустышек и без возврата чужих формулировок.
-- Старому коду и спецификациям не верим — проверяем командой. Старый main
-  лежит в ветке `archive/main-pre-clean-2026-12-19`.
-- C-ядро — детерминированный слой исполнения (рельсы); исполнение модели не
-  импровизует, а идёт через проверенные операции.
-- Минимализм: длинный маршрут, который руками не собрать, модель проходит как
-  последовательность проверенных малых шагов. Не раздуваем рантайм.
+- Do not touch the model — that is not the agent's job.
+- Research + stockpiling frontier-source links (`mimicrya/`) is a rule, not an
+  option.
+- Be concrete; no filler interpretations, no parroting others' formulations.
+- Do not trust old code/specs — verify by command. The old main lives in branch
+  `archive/main-pre-clean-2026-12-19`.
+- The C core is the deterministic execution layer (rails); model execution does
+  not improvise, it goes through verified operations.
+- Minimalism: a long route that cannot be assembled by hand is walked by the
+  model as a sequence of verified small steps. Do not bloat the runtime.
+- All code, comments, and notes are in English.

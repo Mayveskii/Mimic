@@ -1,143 +1,143 @@
-# Mimicry — frontier-источники для заимствования поведения
+# Mimicry — frontier sources for borrowing behavior
 #
-# Что это: слой мимикрии. Здесь — не код, а поведение, которое Mimic берёт у
-# передовых источников: как они устроены, что именно мимикрировать под вектор
-# «рантайм задаёт маршрут, модель исполняет».
+# What this is: the mimicry layer. Not code, but behavior that Mimic takes from
+# frontier sources: how they are built, and exactly what to mimic under the
+# vector "runtime sets the route, model executes".
 #
-# Вектор (см. DESIGN.md): направление у рантайма, модель делает работу; любой
-# модель приходит к одному результату, потому что маршрут дан готовым.
+# Vector (see DESIGN.md): direction lives in the runtime, the model does the
+# work; any model reaches one result because the route is given ready-made.
 #
-# Каждый источник: что это / что мимикрировать / куда ложится в рантайм.
-# Собрано через Exa-поиск (источников масса); пополняется по мере поисков.
+# Per source: what it is / what to mimic / where it lands in the runtime.
+# Gathered via Exa search (sources are plenty); grows with each search round.
 
 sources:
 
-  # ── Ядро: рантайм задаёт путь, модель-исполнитель ──────────────────────────
+  # ── Core: runtime sets the path, model is the executor ──────────────────────
 
   - name: blueprint-first-model-second
     url: https://arxiv.org/abs/2508.02721
-    what: "Blueprint First, Model Second — детерминированный фреймворк LLM-работы"
-    mimic: чертёж (маршрут) собирается ДО модели; модель исполняет чертёж
-    maps_to: runtime-as-planner (рантайм = планировщик, модель = исполнитель)
+    what: "Blueprint First, Model Second — a framework for deterministic LLM work"
+    mimic: the blueprint (route) is assembled BEFORE the model; the model executes the blueprint
+    maps_to: runtime-as-planner (runtime = planner, model = executor)
 
   - name: decoupling-planning-execution
     url: https://aclanthology.org/2026.findings-acl.60.pdf
-    what: "SGA-MCTS — разделение планирования и исполнения без обучения"
-    mimic: планирование и исполнение — разные слои; модель трогает только исполнение
+    what: "SGA-MCTS — decoupling planning from execution, training-free"
+    mimic: planning and execution are separate layers; the model touches only execution
     maps_to: split planner / executor
 
   - name: one-step-at-a-time
     url: https://arxiv.org/abs/2610.07817
-    what: "One Step at a Time — обмен автономии LLM на предсказуемость процесса"
-    mimic: атомарные шаги вместо длинного самостоятельного плана модели
-    maps_to: atomic-step loop (DESIGN.md цикл)
+    what: "One Step at a Time — trading LLM autonomy for process predictability"
+    mimic: atomic steps instead of one long autonomous model plan
+    maps_to: atomic-step loop (DESIGN.md loop)
 
   - name: plan-execute-verify-replan
     url: https://arxiv.org/abs/2603.11445
-    what: "Verified Multi-Agent Orchestration — цикл Plan-Execute-Verify-Replan"
-    mimic: каждый шаг проверяется; при сбое — replan через известный шаг
-    maps_to: verifier + replan (проверка «на маршруте ли мы»)
+    what: "Verified Multi-Agent Orchestration — a Plan-Execute-Verify-Replan loop"
+    mimic: every step is verified; on failure, replan via the next known step
+    maps_to: verifier + replan ("are we on the route?")
 
-  # ── Память: скомпилированные инструкции, а не больше информации ────────────
+  # ── Memory: compiled instructions, not more information ─────────────────────
 
   - name: compiled-memory
     url: https://arxiv.org/abs/2603.15666
-    what: "Compiled Memory — не больше информации, а точнее инструкции"
-    mimic: mesh хранит готовые инструкции-маршруты, а не сырые данные
+    what: "Compiled Memory — not more information, but more precise instructions"
+    mimic: the mesh stores ready instruction-routes, not raw data
     maps_to: mesh (compiled known-path)
 
   - name: skillsmith-boundary-guided-runtime
     url: https://arxiv.org/abs/2605.15215
-    what: "SkillSmith — компиляция агентских скилов в boundary-guided рантайм"
-    mimic: скиллы компилируются в рантайм с границами применимости
-    maps_to: skill contracts → C-ядро (compile before execute)
+    what: "SkillSmith — compiling agent skills into a boundary-guided runtime"
+    mimic: skills compile into the runtime with applicability boundaries
+    maps_to: skill contracts -> C core (compile before execute)
 
   - name: experience-compiler
     url: https://arxiv.org/html/2612.22033
-    what: "ExperienceCompiler — заземление опыта агента на проверенные примеры"
-    mimic: опыт дистиллируется только из ПРОВЕРЕННЫХ шагов
-    maps_to: flywheel (дистилляция проверенного успеха)
+    what: "ExperienceCompiler — grounding agent experience in verified instances"
+    mimic: experience distills only from VERIFIED steps
+    maps_to: flywheel (distill verified success)
 
   - name: boundary-aware-skill-memory
     url: https://aclanthology.org/2026.findings-emnlp.1141.pdf
-    what: "When Not to Imitate — память скилов с учётом границ (когда НЕ подражать)"
-    mimic: честная деградация — рантайм говорит «неизвестный шаг», а не выдумывает путь
+    what: "When Not to Imitate — boundary-aware skill memory (when NOT to imitate)"
+    mimic: honest degradation — the runtime says "unknown step" instead of inventing a route
     maps_to: honest degradation (P1 floor)
 
-  # ── Слабые/локальные модели: надёжность工具-вызовов ────────────────────────
+  # ── Weak/local models: tool-call reliability ────────────────────────────────
 
   - name: small-local-agent-tool-failure
     url: https://arxiv.org/abs/2612.08648
-    what: "Retry, Repeat or Quit — что малые локальные агенты делают после сбоя tool-call"
-    mimic: политика восстановления шага = часть рантайма, не модель решает
+    what: "Retry, Repeat or Quit — what small local agents do after a tool-call failure"
+    mimic: the step-recovery policy lives in the runtime, the model does not decide it
     maps_to: retry/rollback layer
 
   - name: harness-leverage-across-model-size
     url: https://arxiv.org/html/2611.21407
-    what: "Harness Leverage Across Model Size — лестница harness-ов под размер модели"
-    mimic: сколько берёт на себя рантайм зависит от модели; маршрут единый
-    maps_to: runtime leverage (ядро дизайна)
+    what: "Harness Leverage Across Model Size — a ladder of harnesses by model size"
+    mimic: how much the runtime takes on depends on the model; the route stays single
+    maps_to: runtime leverage (design core)
 
   - name: cpu-reliability-mcp-tools
     url: https://arxiv.org/abs/2609.07370
-    what: "Beyond Fluent Generation — CPU-надёжный бенчмарк MCP-инструментов"
-    mimic: формат tool-call, который слабая модель воспроизводит без поломки
+    what: "Beyond Fluent Generation — a CPU-reliability benchmark for MCP-style tools"
+    mimic: a tool-call format a weak model reproduces without breaking
     maps_to: reliable tool-call formatting
 
   - name: tool-catalog-scaling-tool-rag
     url: https://ieeexplore.ieee.org/document/11797448
     what: "Tool-Catalog Scaling and Tool RAG in Local sLLM Agents"
-    mimic: выбор инструмента через RAG, чтобы не перегружать каталог модели
+    mimic: tool selection via RAG so the model is not overloaded by the catalog
     maps_to: tool selection (tool RAG)
 
-  # ── Сборка поисковых итераций (пример задачи «вывести уравнение») ──────────
+  # ── Gathering search iterations (the "derive an equation" example task) ─────
 
   - name: itersynth-deep-search
     url: https://aclanthology.org/2026.emnlp-main.2174/
-    what: "IterSynth — deep search агенты через role-decoupled итеративный синтез"
-    mimic: итеративный сбор источников → синтез; маршрут итераций у рантайма
-    maps_to: search-iteration loop (пример задачи)
+    what: "IterSynth — deep-search agents via role-decoupled iterative synthesis"
+    mimic: iterative source gathering -> synthesis; the iteration route lives in the runtime
+    maps_to: search-iteration loop (example task)
 
-  - name: flows searcher-memory-guided
+  - name: flowsearcher-memory-guided
     url: https://proceedings.iclr.cc/paper_files/paper/2026/hash/f15747119e0e3d00a34a7c17776d2999-Abstract-Conference.html
-    what: "FlowSearcher — синтез memory-guided агентских workflow для web-поиска"
-    mimic: workflow поиска, управляемый памятью (mesh)
+    what: "FlowSearcher — synthesizing memory-guided agentic workflows for web search"
+    mimic: a search workflow steered by memory (mesh)
     maps_to: memory-guided search workflow
 
-  # ── Harness-механики (open-source, мимикрировать) ─────────────────────────
+  # ── Harness mechanics (open-source, to mimic) ───────────────────────────────
 
   - name: hermes-agent
     url: https://github.com/NousResearch/hermes-agent
-    what: "self-improving агент: замкнутый learning loop, skills из опыта, /compress, trajectory-compression, subagent+RPC"
-    mimic: flywheel-дистилляция + компрессия контекста + subagent через RPC
+    what: "self-improving agent: closed learning loop, skills from experience, /compress, trajectory-compression, subagent+RPC"
+    mimic: flywheel distillation + context compression + subagent via RPC
     maps_to: flywheel + context packer + delegation
 
   - name: shannon-pentester
     url: https://github.com/KeygraphHQ/shannon
-    what: "автономный пентестер: «no exploit, no report» (вывод только после проверки)"
-    mimic: вывод только после проверки = верификатор шага
+    what: "autonomous pentester: 'no exploit, no report' (output only after verification)"
+    mimic: output only after verification = the per-step verifier
     maps_to: verifier (verified output)
 
   - name: opencode
     url: https://github.com/anomalyco/opencode
-    what: "build/plan/general subagent-роли; read-only plan mode; AGENTS.md+specs+skills"
-    mimic: разделение ролей + read-only режим исследования
+    what: "build/plan/general subagent roles; read-only plan mode; AGENTS.md+specs+skills"
+    mimic: role separation + read-only exploration mode
     maps_to: agent roles
 
   - name: cline
     url: https://github.com/cline/cline
-    what: "работает с ЛОКАЛЬНЫМИ моделями; Plan/Act; skills load-on-demand; checkpoints; headless CLI; SDK"
-    mimic: локальная модель + Plan/Act + checkpoints + headless
+    what: "works with LOCAL models; Plan/Act; load-on-demand skills; checkpoints; headless CLI; SDK"
+    mimic: local model + Plan/Act + checkpoints + headless
     maps_to: local-model runtime + plan/act + checkpoints
 
   - name: mini-swe-agent
     url: https://github.com/SWE-agent/mini-swe-agent
-    what: "65% SWE-bench в 100 строках Python — минималистичный harness"
-    mimic: минимальный harness работает; против «взялся за всё подряд»
+    what: "65% SWE-bench in 100 lines of Python — a minimalist harness"
+    mimic: a minimal harness works; against "grabbing everything at once"
     maps_to: minimal runtime (lean by design)
 
-# ── Очередь следующих поисков ───────────────────────────────────────────────
-# - Exa: «retrieval-augmented planning compiled trajectories agent»
-# - Exa: «constrained decoding guarantee optimal path LLM»
-# - Exa: «agentskills.io open standard skill format»
-# - Exa: «ACP Agent-Client Protocol interoperability agent»
+# ── Next search queue ────────────────────────────────────────────────────────
+# - Exa: "retrieval-augmented planning compiled trajectories agent"
+# - Exa: "constrained decoding guarantee optimal path LLM"
+# - Exa: "agentskills.io open standard skill format"
+# - Exa: "ACP Agent-Client Protocol interoperability agent"

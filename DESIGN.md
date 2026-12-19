@@ -1,55 +1,58 @@
-# Mimic — дизайн рантайма
+# Mimic — runtime design
 
-> Один принцип, из которого следует всё: **направление принадлежит рантайму,
-> а не модели.** Модель подключается и делает работу; оптимальный маршрут
-> собирает рантайм — из известных путей и детерминированных операций, а не
-> выводит модель на ходу. Поэтому любая модель через этот инструмент приходит
-> к одному и тому же результату.
+> One principle drives everything: **direction belongs to the runtime, not the
+> model.** The model connects and does the work; the optimal route is assembled
+> by the runtime — from known paths and deterministic operations, not derived by
+> the model on the fly. So any model, through this tool, reaches the same
+> result.
 
-## Как это работает (цикл)
+## How it works (the loop)
 
-1. Модель приносит задачу в рантайм (MCP-вызов).
-2. Рантайм раскладывает задачу в маршрут из минимальных проверенных шагов —
-   по известным путям (mesh) и детерминированным операциям. План держит
-   рантайм, а не модель.
-3. Рантайм выдаёт модели ровно один шаг: точный контекст (упакован, без шума)
-   и точный формат вызова (tool-call, который модель воспроизводит без поломки).
-4. Модель исполняет этот один атомарный шаг.
-5. Рантайм проверяет результат по локальному критерию «мы ещё на маршруте» —
-   это проверка шага, а не глобального плана.
-6. На маршруте → следующий шаг. Сбили → рантайм подставляет следующий известный
-   шаг. Откат и ретрай — следствие этого правила, а не суть инструмента.
-7. Успех дистиллируется обратно в mesh: маршрут становится крепче для следующей
-   похожей задачи.
+1. The model brings a task to the runtime (an MCP call).
+2. The runtime decomposes the task into a route of minimal verified steps — from
+   known paths (mesh) and deterministic operations. The runtime holds the plan,
+   not the model.
+3. The runtime hands the model exactly one step: exact context (packed, no
+   noise) and exact call format (a tool-call the model reproduces without
+   breaking).
+4. The model executes that one atomic step.
+5. The runtime checks the result against a local criterion — "are we still on
+   the route?" This is a per-step check, not a global plan.
+6. On route → next step. Off route → the runtime substitutes the next known
+   step. Rollback and retry are consequences of this rule, not the essence of
+   the tool.
+7. Success is distilled back into the mesh: the route becomes stronger for the
+   next similar task.
 
-## Из чего собран
+## What it is built from
 
-| Компонент | Роль |
+| Component | Role |
 |---|---|
-| **mesh (compiled known-path)** | готовые проверенные траектории; «скомпилированная память — это не больше информации, а точнее инструкции» |
-| **детерминированные операции (C-ядро)** | рельсы: shell/git/file/AST/сборка — операции проверяются и откатываются, исполнение не зависит от импровизации модели |
-| **упаковщик контекста** | в окно клаётся только то, что нужно текущему шагу |
-| **верификатор** | локальная проверка каждого шага «на маршруте ли мы» |
-| **flywheel** | проверенный успех возвращается в mesh |
+| **mesh (compiled known-path)** | ready verified trajectories; "compiled memory is not more information, but more precise instructions" |
+| **deterministic operations (C core)** | the rails: shell/git/file/AST/build — operations are verified and rolled back, so execution does not depend on model improvisation |
+| **context packer** | only what the current step needs goes into the window |
+| **verifier** | local per-step check "are we on the route?" |
+| **flywheel** | verified success returns to the mesh |
 
-## Зачем C-ядро
+## Why the C core exists
 
-C-ядро — это детерминированный слой исполнения (рельсы). Модель не improvised
-исполнение: она идёт через операции, которые уже проверены и откатываются.
-Поэтому надёжность берётся не из того, что модель «понимает больше», а из того,
-что слой исполнения детерминирован.
+The C core is the deterministic execution layer (the rails). The model does not
+improvise execution: it goes through operations that are already verified and
+rollback-able. So reliability comes not from the model "understanding more",
+but from the execution layer being deterministic.
 
-## Пример на задаче: «собрать итерации поиска и вывести уравнение»
+## Example task: "gather search iterations and derive an equation"
 
-Рантайм сам раскладывает её в последовательность: запрос → сравнение источников
-→ следующий запрос → сверка → синтез уравнения → проверка. Модель исполняет
-каждый шаг через инструмент, не держа план в голове. Источников масса — но
-собрать несколько итераций и вывести уравнение может любая модель, потому что
-маршрут дан готовым, а модель — его исполнитель.
+The runtime decomposes it itself into a sequence: query → compare sources →
+next query → cross-check → synthesize equation → verify. The model executes
+each step through the tool, never holding the plan in its head. Sources are
+plenty — but gathering a few search iterations and deriving the equation can be
+done by any model, because the route is given ready-made and the model is its
+executor.
 
-## Почему это работает для любой модели
+## Why this works for any model
 
-Модель не обязана быть умной в планировании — планирование у рантайма. От модели
-нужно надёжно исполнить атомарный шаг: рантайм даёт точный контекст, точный
-формат вызова и проверку. Поэтому модель, способная на длинные цепочки, если её
-поставить на рельсы рантайма, даёт один и тот же оптимальный результат.
+The model does not have to be smart at planning — planning lives in the runtime.
+The model only has to reliably execute an atomic step: the runtime gives exact
+context, exact call format, and a check. So a model capable of long chains, once
+placed on the runtime's rails, produces the same optimal result.
